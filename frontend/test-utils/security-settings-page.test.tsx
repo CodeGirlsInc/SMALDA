@@ -26,12 +26,9 @@ jest.mock("next-intl", () => ({
 describe("SecuritySettingsPage", () => {
   beforeEach(() => {
     mockRequest.mockReset();
-    window.localStorage.clear();
   });
 
-  it("marks the session from the current refresh token as this device", async () => {
-    const token = `header.${btoa(JSON.stringify({ sid: "current-session" }))}.signature`;
-    window.localStorage.setItem("auth-refresh-token", token);
+  it("marks the session the backend reports as current as this device", async () => {
     mockRequest.mockImplementation((path: string) => {
       if (path === "/auth/sessions") {
         return Promise.resolve([
@@ -41,6 +38,15 @@ describe("SecuritySettingsPage", () => {
             ipAddress: "127.0.0.1",
             createdAt: "2026-01-01T00:00:00.000Z",
             lastUsedAt: null,
+            current: true,
+          },
+          {
+            id: "other-session",
+            userAgent: "Other browser",
+            ipAddress: "127.0.0.2",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            lastUsedAt: null,
+            current: false,
           },
         ]);
       }
@@ -50,7 +56,7 @@ describe("SecuritySettingsPage", () => {
     render(<SecuritySettingsPage />);
 
     await waitFor(() =>
-      expect(screen.getByText("This device")).toBeInTheDocument(),
+      expect(screen.getAllByText("This device")).toHaveLength(1),
     );
     expect(mockRequest).toHaveBeenCalledWith("/auth/sessions");
   });

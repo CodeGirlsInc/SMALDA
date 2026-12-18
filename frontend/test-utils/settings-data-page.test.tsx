@@ -4,12 +4,20 @@ import SettingsDataPage from "@/app/[locale]/(protected)/settings/data/page";
 
 const mockRequest = jest.fn();
 const mockRequestBlob = jest.fn();
-const mockClearSession = jest.fn();
+const mockLogoutSession = jest.fn();
 
 jest.mock("@/lib/api-client", () => ({
-  clearSession: (...args: unknown[]) => mockClearSession(...args),
+  ApiError: class ApiError extends Error {
+    constructor(readonly status: number) {
+      super("api error");
+    }
+  },
   request: (...args: unknown[]) => mockRequest(...args),
   requestBlob: (...args: unknown[]) => mockRequestBlob(...args),
+}));
+
+jest.mock("@/lib/session", () => ({
+  logoutSession: (...args: unknown[]) => mockLogoutSession(...args),
 }));
 
 describe("SettingsDataPage", () => {
@@ -18,8 +26,8 @@ describe("SettingsDataPage", () => {
   beforeEach(() => {
     mockRequest.mockReset();
     mockRequestBlob.mockReset();
-    mockClearSession.mockReset();
-    mockClearSession.mockReturnValue({ ok: true, value: undefined });
+    mockLogoutSession.mockReset();
+    mockLogoutSession.mockResolvedValue(undefined);
     Object.defineProperty(window, "location", {
       configurable: true,
       value: { ...originalLocation, href: "http://localhost/" },
@@ -56,7 +64,27 @@ describe("SettingsDataPage", () => {
         },
       ),
     );
-    expect(mockClearSession).toHaveBeenCalledWith({ revoke: false });
-    expect(window.location.href).toBe("/login");
+    await waitFor(() => expect(window.location.href).toBe("/login"));
+    expect(mockLogoutSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("explains a wrong password and keeps the user signed in", async () => {
+    const { ApiError } = jest.requireMock("@/lib/api-client");
+    mockRequest.mockRejectedValue(new ApiError(403));
+    render(<SettingsDataPage />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Erase my data…" }));
+    fireEvent.change(screen.getByLabelText(/Type DELETE to confirm/), {
+      target: { value: "DELETE" },
+    });
+    fireEvent.change(screen.getByLabelText("Current password"), {
+      target: { value: "wrong" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Erase my data" }));
+
+    expect(
+      await screen.findByText(/Your password is incorrect/),
+    ).toBeInTheDocument();
+    expect(mockLogoutSession).not.toHaveBeenCalled();
   });
 });

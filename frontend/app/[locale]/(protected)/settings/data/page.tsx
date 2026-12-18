@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { clearSession, request, requestBlob } from "@/lib/api-client";
+import { ApiError, request, requestBlob } from "@/lib/api-client";
 import { apiUrl } from "@/lib/api-config";
+import { logoutSession } from "@/lib/session";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -203,20 +204,14 @@ export default function SettingsDataPage() {
         method: "DELETE",
         body: { password },
       });
-      const session = clearSession({ revoke: false });
-      if (!session.ok) {
-        setEraseError(
-          "Your data was erased, but your local session could not be cleared. Please clear browser storage and sign in again.",
-        );
-        setIsErasing(false);
-        return;
-      }
+      // A full logout, so the backend also clears the httpOnly cookies.
+      await logoutSession();
       window.location.href = "/login";
     } catch (err: unknown) {
       setEraseError(
-        err instanceof Error
-          ? err.message
-          : "Could not erase your data. Please check your password and try again.",
+        err instanceof ApiError && err.status === 403
+          ? "Your password is incorrect. No data was erased."
+          : "Could not erase your data. Please try again.",
       );
       setIsErasing(false);
     }
