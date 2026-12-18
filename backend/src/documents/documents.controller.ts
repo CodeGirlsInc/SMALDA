@@ -44,7 +44,6 @@ import { FileValidationPipe } from './pipes/file-validation.pipe';
 import { ListDocumentsDto } from './dto/list-documents.dto';
 import { UploadDocumentDto } from './dto/upload-document.dto';
 import { DocumentResponseDto } from './dto/document-response.dto';
-import { CreateDocumentDto } from './dto/create-document.dto';
 import { UpdateDocumentLocationDto } from './dto/update-document-location.dto';
 import {
   DOCUMENT_ALLOWED_MIME_TYPES,
@@ -97,7 +96,6 @@ export class DocumentsController {
     @Body() dto: UploadDocumentDto,
     @Req() req: Request & { user?: User },
     @Res() res: Response,
-    @Body() body: CreateDocumentDto = {},
   ) {
     if (!file) {
       throw new BadRequestException('File is required');
@@ -109,8 +107,8 @@ export class DocumentsController {
     }
 
     const coordinates = this.parseCoordinates(
-      body?.latitude,
-      body?.longitude,
+      dto?.latitude,
+      dto?.longitude,
     );
 
     const userQuota =
@@ -138,7 +136,7 @@ export class DocumentsController {
       document = await this.documentsService.createWithinQuota(
         {
           ownerId: user.id,
-          title: dto?.title || body?.title || file.originalname,
+          title: dto?.title || file.originalname,
           filePath: targetPath,
           fileHash,
           fileSize: file.size,

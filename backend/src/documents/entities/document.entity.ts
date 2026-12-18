@@ -22,7 +22,7 @@ export enum DocumentStatus {
 }
 
 @Entity('documents')
-@Index('IDX_DOCUMENT_FILE_HASH', ['fileHash'], { unique: true })
+@Index('IDX_DOCUMENT_FILE_HASH', ['ownerId', 'fileHash'], { unique: true })
 @Index('IDX_DOCUMENT_COORDINATES', ['latitude', 'longitude'])
 export class Document {
   @PrimaryGeneratedColumn('uuid')
