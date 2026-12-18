@@ -45,6 +45,8 @@ const mockQueueService = {
 };
 
 const mockMailService = {
+  sendVerificationEmail: jest.fn().mockResolvedValue(undefined),
+  sendPasswordReset: jest.fn().mockResolvedValue(undefined),
   sendWelcome: jest.fn().mockResolvedValue(undefined),
   sendVerificationComplete: jest.fn().mockResolvedValue(undefined),
   sendRiskAlert: jest.fn().mockResolvedValue(undefined),
