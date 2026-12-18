@@ -3,7 +3,10 @@ export function GET() {
     { error: "Admin access is temporarily unavailable" },
     {
       status: 503,
-      headers: { "Cache-Control": "no-store" },
+      headers: {
+        // Prevent browsers and CDNs from caching this temporary 503 response.
+        "Cache-Control": "no-store",
+      },
     },
   );
 }
