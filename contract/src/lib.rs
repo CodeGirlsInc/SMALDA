@@ -527,9 +527,23 @@ pub fn compute_transfer_hash(req: &TransferRequest) -> String {
     hex::encode(hasher.finalize())
 }
 
-/// Validate that the provided date is a valid ISO 8601 calendar date (YYYY-MM-DD).
+/// Validate transfer date: accept RFC3339 timestamps or YYYY-MM-DD.
 fn is_valid_iso8601_date(date: &str) -> bool {
+    if chrono::DateTime::parse_from_rfc3339(date).is_ok() {
+        return true;
+    }
     NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok()
+}
+
+fn is_future_transfer_date(date: &str) -> bool {
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(date) {
+        return dt.with_timezone(&Utc) > Utc::now() + chrono::Duration::seconds(300);
+    }
+    if let Ok(d) = NaiveDate::parse_from_str(date, "%Y-%m-%d") {
+        let today = Utc::now().date_naive();
+        return d > today;
+    }
+    false
 }
 
 /// Audit-metadata fields must be short, non-empty and path-safe (issue #1438).
@@ -590,6 +604,14 @@ pub async fn record_transfer(
             StatusCode::BAD_REQUEST,
             Json(ValidationErrorResponse {
                 error: "transfer_date must be a valid ISO 8601 date".to_string(),
+            }),
+        ));
+    }
+    if is_future_transfer_date(&req.transfer_date) {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(ValidationErrorResponse {
+                error: "transfer_date must not be in the future".to_string(),
             }),
         ));
     }
@@ -721,6 +743,7 @@ pub async fn record_transfer(
         ));
     }
 
+    let _ = state.cache.delete(&format!("history:{}", normalized_hash)).await;
     // Emit an audit event for the transfer (CT-39).
     record_audit_event(
         &state,
@@ -897,45 +920,52 @@ pub async fn verify_document_history(
     }
 
     let cache_key = format!("history:{}", normalized_hash);
-    let mut transactions: Vec<TransactionRecord> = match state.cache.get(&cache_key).await {
-        Ok(Some(records)) => records,
-        Ok(None) => Vec::new(),
+    let cached_transactions: Option<Vec<TransactionRecord>> = match state.cache.get(&cache_key).await {
+        Ok(v) => v,
         Err(e) => {
             warn!("Failed to fetch history from cache: {}", e);
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
 
-    let cached = !transactions.is_empty();
-
-    if !cached {
-        // Cache miss: read the history from Horizon and cache it (issue #1435).
-        let account_id = match derive_account_id(&state.stellar_secret_key) {
-            Ok(id) => id,
-            Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-        };
-        match state.stellar.get_hash_history(&normalized_hash, &account_id).await {
-            Ok(entries) => {
-                transactions = entries
-                    .into_iter()
-                    .filter_map(|e| {
-                        let v = serde_json::json!({"op_type": "manage_data", "name": e.data_name, "value": e.data_value_base64});
-                        serde_json::from_value::<TransactionRecord>(v).ok()
-                    })
-                    .collect();
-                let _ = state.cache.set(&cache_key, &transactions, 300).await;
-            }
-            Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
-        }
+    if let Some(transactions) = cached_transactions {
+        let count = transactions.len();
+        return Json(HistoryResponse {
+            document_hash: normalized_hash,
+            transactions,
+            count,
+            cached: true,
+        })
+        .into_response();
     }
 
+    let account_id = match derive_account_id(&state.stellar_secret_key) {
+        Ok(id) => id,
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    let transactions = match state.stellar.get_hash_history(&normalized_hash, &account_id).await {
+        Ok(entries) => entries
+            .into_iter()
+            .map(|e| TransactionRecord {
+                transaction_id: e.transaction_hash,
+                timestamp: chrono::DateTime::parse_from_rfc3339(&e.created_at)
+                    .map(|dt| dt.timestamp())
+                    .unwrap_or_default(),
+                verified: true,
+            })
+            .collect::<Vec<_>>(),
+        Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
+    };
+
+    let ttl = if transactions.is_empty() { 60 } else { 300 };
+    let _ = state.cache.set(&cache_key, &transactions, ttl).await;
     let count = transactions.len();
 
     Json(HistoryResponse {
         document_hash: normalized_hash,
         transactions,
         count,
-        cached,
+        cached: false,
     })
     .into_response()
 }
@@ -1201,6 +1231,7 @@ pub async fn submit_document(
                 normalized_hash, result.ledger, result.tx_hash
             );
 
+            let _ = state.cache.delete(&format!("history:{}", normalized_hash)).await;
             // Emit an audit event for the submission (CT-39).
             record_audit_event(
                 &state,
@@ -1357,6 +1388,7 @@ pub async fn revoke_document(
                 normalized_hash, result.ledger, result.tx_hash
             );
 
+            let _ = state.cache.delete(&format!("history:{}", normalized_hash)).await;
             // Emit an audit event for the revocation (CT-39).
             record_audit_event(
                 &state,
