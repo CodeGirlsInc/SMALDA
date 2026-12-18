@@ -13,7 +13,9 @@ const removed = [
   'common/stellar-network.ts',
   'common/correlation-id.middleware.ts',
   'dispute/dispute-classification-confidence.ts',
-  'dispute/dto/reassign-dispute.dto.ts',
+  // An entry may only be dropped once the file is live code again — the
+  // controller importing ReassignDisputeDto and stellar.service.ts importing
+  // the retry helpers is a deliberate re-adoption, not a regression.
   'disputes/dispute-actions.constants.ts',
   'documents/idempotency.interceptor.ts',
   'documents/idempotency.interceptor.spec.ts',
@@ -30,7 +32,6 @@ const removed = [
   'queue/dead-letter-queue.service.ts',
   'queue/queue-duration-metric.util.ts',
   'stellar/network-passphrase.guard.ts',
-  'stellar/stellar-retry.util.ts',
   'transfer/ownership-transfer-event.service.ts',
   'users/user-soft-delete.util.ts',
   'verification/batch-verification-result.ts',
