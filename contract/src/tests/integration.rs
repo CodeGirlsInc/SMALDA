@@ -174,6 +174,7 @@ fn make_state(horizon_url: &str) -> AppState {
         webhook_secret: None,
         metrics_token: None,
         write_api_token: None,
+        audit_token: None,
     }
 }
 

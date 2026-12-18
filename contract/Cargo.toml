@@ -78,6 +78,7 @@ anyhow = "1.0"
 
 # Crypto
 sha2 = "0.10"
+hmac = "0.12"
 hex = "0.4"
 chrono = "0.4.43"
 base64 = "0.22"

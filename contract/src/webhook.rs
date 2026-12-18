@@ -7,12 +7,15 @@
 //! background task so the HTTP response is never blocked by webhook
 //! delivery.
 
+use hmac::{Hmac, Mac};
 use once_cell::sync::Lazy;
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Semaphore;
 use tracing::warn;
+
+type HmacSha256 = Hmac<Sha256>;
 
 /// Hard deadline for a single outbound webhook delivery.
 ///
@@ -117,32 +120,10 @@ pub fn dispatch(
     }
 }
 
-/// Minimal HMAC-SHA256 using only the `sha2` crate.
-fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
-    const BLOCK_SIZE: usize = 64;
-
-    let mut key = key.to_vec();
-    if key.len() > BLOCK_SIZE {
-        key = Sha256::digest(&key).to_vec();
-    }
-    key.resize(BLOCK_SIZE, 0);
-
-    let mut ipad = [0x36u8; BLOCK_SIZE];
-    let mut opad = [0x5cu8; BLOCK_SIZE];
-    for i in 0..BLOCK_SIZE {
-        ipad[i] ^= key[i];
-        opad[i] ^= key[i];
-    }
-
-    let mut inner = Vec::with_capacity(BLOCK_SIZE + message.len());
-    inner.extend_from_slice(&ipad);
-    inner.extend_from_slice(message);
-    let inner_hash = Sha256::digest(&inner);
-
-    let mut outer = Vec::with_capacity(BLOCK_SIZE + 32);
-    outer.extend_from_slice(&opad);
-    outer.extend_from_slice(&inner_hash);
-    Sha256::digest(&outer).into()
+fn hmac_sha256(key: &[u8], message: &[u8]) -> Vec<u8> {
+    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts keys of any size");
+    mac.update(message);
+    mac.finalize().into_bytes().to_vec()
 }
 
 #[cfg(test)]
@@ -178,6 +159,23 @@ mod tests {
         assert!(permits > 0);
     }
 
+
+    #[test]
+    fn test_hmac_rfc4231_vectors() {
+        // RFC 4231 case 1
+        let key = vec![0x0bu8; 20];
+        let data = b"Hi There";
+        let sig = super::hmac_sha256(&key, data);
+        let expected = hex::decode("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7").unwrap();
+        assert_eq!(sig, expected);
+
+        // RFC 4231 case 2
+        let key = b"Jefe".to_vec();
+        let data = b"what do ya want for nothing?";
+        let sig = super::hmac_sha256(&key, data);
+        let expected = hex::decode("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843").unwrap();
+        assert_eq!(sig, expected);
+    }
 
     #[test]
     fn the_outbound_client_has_a_deadline() {

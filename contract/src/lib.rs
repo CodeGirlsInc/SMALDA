@@ -267,6 +267,9 @@ pub struct AppState {
     pub metrics_token: Option<String>,
     /// Bearer token required on `/submit`, `/revoke` and `/transfer` when set.
     pub write_api_token: Option<String>,
+    /// Bearer token guarding `/audit` (#1684). `None` leaves it open, which is
+    /// only intended for local development.
+    pub audit_token: Option<String>,
 }
 
 // Request/Response types
@@ -445,24 +448,50 @@ async fn record_audit_event(
     }
 }
 
+fn extract_bearer(headers: &axum::http::HeaderMap) -> Option<&str> {
+    headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+}
+
 /// GET /audit — read back emitted audit events, most recent first (CT-39).
 pub async fn audit_log_handler(
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    // When AUDIT_API_TOKEN is set, require it in `x-audit-token` (issue #1434).
-    if let Ok(expected) = std::env::var("AUDIT_API_TOKEN") {
-        let supplied = headers.get("x-audit-token").and_then(|v| v.to_str().ok());
-        if !expected.is_empty() && supplied != Some(expected.as_str()) {
-            return StatusCode::UNAUTHORIZED.into_response();
-        }
+    let expected = state.audit_token.as_deref();
+    let Some(expected) = expected else {
+        let mut events: Vec<Event> = match state.cache.get("audit:events").await {
+            Ok(Some(events)) => events,
+            _ => Vec::new(),
+        };
+        events.reverse();
+        events.truncate(100);
+        return Json(events).into_response();
+    };
+
+    let supplied = extract_bearer(&headers).unwrap_or("");
+    if !constant_time_eq(supplied.as_bytes(), expected.as_bytes()) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"error":"audit endpoint requires a valid bearer token"})),
+        )
+            .into_response();
     }
+
+    let limit = headers
+        .get("x-limit")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(100)
+        .clamp(1, 500);
     let mut events: Vec<Event> = match state.cache.get("audit:events").await {
         Ok(Some(events)) => events,
         _ => Vec::new(),
     };
     events.reverse();
-    events.truncate(100); // cap the response size (issue #1434)
+    events.truncate(limit);
     Json(events).into_response()
 }
 
@@ -1311,6 +1340,17 @@ pub async fn revoke_document(
             .into_response();
     }
 
+    let reason = req.reason.trim();
+    if reason.is_empty() || reason.len() > 256 || !reason.chars().all(|c| !c.is_control()) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ValidationErrorResponse {
+                error: "reason must be 1-256 printable characters".to_string(),
+            }),
+        )
+            .into_response();
+    }
+
     let anchor_key = format!("stellar:verify:{}", normalized_hash);
 
     if let Ok(Some(verification)) = state.cache.get::<VerifyResponse>(&anchor_key).await {
@@ -1349,7 +1389,7 @@ pub async fn revoke_document(
     // Build the revocation payload stored as ManageData value.
     let revocation_record = serde_json::json!({
         "revokedAt": Utc::now().to_rfc3339(),
-        "reason": req.reason,
+        "reason": reason,
         "revokedBy": req.revoked_by,
     })
     .to_string();

@@ -162,34 +162,30 @@ pub fn map_validation_error(err: HashValidationError) -> (StatusCode, Validation
 
 /// Calculates Levenshtein distance between two strings
 pub fn levenshtein_distance(s1: &str, s2: &str) -> usize {
-    let len1 = s1.len();
-    let len2 = s2.len();
-    let mut matrix = vec![vec![0; len2 + 1]; len1 + 1];
+    let a: Vec<char> = s1.chars().collect();
+    let b: Vec<char> = s2.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut curr = vec![0usize; b.len() + 1];
 
-    for (i, row) in matrix.iter_mut().enumerate() {
-        row[0] = i;
-    }
-    for (j, cell) in matrix[0].iter_mut().enumerate() {
-        *cell = j;
-    }
-
-    for (i, c1) in s1.chars().enumerate() {
-        for (j, c2) in s2.chars().enumerate() {
-            let cost = if c1 == c2 { 0 } else { 1 };
-            matrix[i + 1][j + 1] = std::cmp::min(
-                std::cmp::min(matrix[i][j + 1] + 1, matrix[i + 1][j] + 1),
-                matrix[i][j] + cost,
+    for (i, ca) in a.iter().enumerate() {
+        curr[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cost = if ca == cb { 0 } else { 1 };
+            curr[j + 1] = std::cmp::min(
+                std::cmp::min(curr[j] + 1, prev[j + 1] + 1),
+                prev[j] + cost,
             );
         }
+        std::mem::swap(&mut prev, &mut curr);
     }
 
-    matrix[len1][len2]
+    prev[b.len()]
 }
 
 /// Normalizes Levenshtein distance to similarity score (0-1)
 pub fn levenshtein_similarity(s1: &str, s2: &str) -> f64 {
     let distance = levenshtein_distance(s1, s2) as f64;
-    let max_len = s1.len().max(s2.len()) as f64;
+    let max_len = s1.chars().count().max(s2.chars().count()) as f64;
     if max_len == 0.0 {
         return 1.0;
     }
