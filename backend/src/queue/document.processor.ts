@@ -25,6 +25,7 @@ import {
   generateCorrelationId,
   runWithCorrelationId,
 } from '../common/correlation/correlation-id.storage';
+import { shouldSkipAnchor, anchorOnce } from '../verification/anchor-guard.util';
 
 @Injectable()
 export class DocumentProcessor implements OnModuleDestroy {
@@ -170,56 +171,80 @@ export class DocumentProcessor implements OnModuleDestroy {
       return;
     }
 
-    const { txHash, ledger } = await this.stellarService.anchorHash(
-      document.fileHash,
-    );
-
-    const isAnchored = await this.stellarService.verifyHash(document.fileHash);
-    if (!isAnchored) {
-      this.logger.error(
-        `Document ${documentId} hash not found on Stellar after anchoring`,
+    // Only anchor documents that are in analyzable states
+    const analyzableStatuses = [
+      DocumentStatus.PENDING,
+      DocumentStatus.ANALYZING,
+      DocumentStatus.FLAGGED,
+    ];
+    if (!analyzableStatuses.includes(document.status)) {
+      this.logger.warn(
+        `Document ${documentId} status "${document.status}" cannot be anchored. Current statuses allowed: ${analyzableStatuses.join(', ')}`,
       );
-      await this.verificationService.create({
-        documentId,
-        stellarTxHash: txHash,
-        stellarLedger: ledger,
-        anchoredAt: new Date(),
-        status: VerificationStatus.FAILED,
-      });
-      this.metricsService.incVerificationsTotal();
       return;
     }
 
-    await this.verificationService.create({
-      documentId,
-      stellarTxHash: txHash,
-      stellarLedger: ledger,
-      anchoredAt: new Date(),
-      status: VerificationStatus.CONFIRMED,
-    });
+    const result = await anchorOnce(
+      async (): Promise<{ status: string; stellarTxHash?: string | null } | null> => {
+        const existing = await this.verificationService.findLatestByDocument(documentId);
+        return existing
+          ? { status: existing.status, stellarTxHash: existing.stellarTxHash }
+          : null;
+      },
+      async (): Promise<string> => {
+        const { txHash, ledger } = await this.stellarService.anchorHash(
+          document.fileHash,
+        );
 
-    this.metricsService.incVerificationsTotal();
+        const isAnchored = await this.stellarService.verifyHash(document.fileHash);
+        if (!isAnchored) {
+          await this.verificationService.create({
+            documentId,
+            stellarTxHash: txHash,
+            stellarLedger: ledger,
+            anchoredAt: new Date(),
+            status: VerificationStatus.FAILED,
+          });
+          this.metricsService.incVerificationsTotal();
+          return txHash;
+        }
 
-    const prevStatus = document.status;
-    await this.documentsService.updateStatus(
-      documentId,
-      DocumentStatus.VERIFIED,
+        await this.verificationService.create({
+          documentId,
+          stellarTxHash: txHash,
+          stellarLedger: ledger,
+          anchoredAt: new Date(),
+          status: VerificationStatus.CONFIRMED,
+        });
+        this.metricsService.incVerificationsTotal();
+        return txHash;
+      },
+      async (txHash: string): Promise<void> => {
+        await this.verificationService.create({
+          documentId,
+          stellarTxHash: txHash,
+          stellarLedger: '',
+          anchoredAt: new Date(),
+          status: VerificationStatus.CONFIRMED,
+        });
+        this.metricsService.incVerificationsTotal();
+      },
     );
 
     this.documentsGateway.notifyStatusChanged(
       documentId,
       DocumentStatus.VERIFIED,
-      prevStatus,
+      document.status,
     );
     await this.notify(
       document.ownerId,
       NotificationType.VERIFICATION_COMPLETE,
       'Document verification complete',
-      `Your document was verified on Stellar (ledger ${ledger}).`,
+      `Your document was verified on Stellar (ledger ${result}).`,
       documentId,
     );
 
-    this.logger.log(`Document ${documentId} verified on ledger ${ledger}`);
+    this.logger.log(`Document ${documentId} verified on ledger ${result}`);
   }
 
   private async notify(

@@ -40,17 +40,19 @@ export class QueueService implements OnModuleDestroy {
   }
 
   async enqueueAnalyze(documentId: string, requestId?: string) {
+    const jobId = `analyze:${documentId}`;
     this.logger.debug(
       `Queueing analyze job for document ${documentId} (request ${requestId ?? 'none'})`,
     );
-    return this.queue.add('analyze', { documentId, requestId });
+    return this.queue.add('analyze', { documentId, requestId }, { jobId });
   }
 
   async enqueueAnchor(documentId: string, requestId?: string) {
+    const jobId = `anchor:${documentId}`;
     this.logger.debug(
       `Queueing anchor job for document ${documentId} (request ${requestId ?? 'none'})`,
     );
-    return this.queue.add('anchor', { documentId, requestId });
+    return this.queue.add('anchor', { documentId, requestId }, { jobId });
   }
 
   async onModuleDestroy(): Promise<void> {
