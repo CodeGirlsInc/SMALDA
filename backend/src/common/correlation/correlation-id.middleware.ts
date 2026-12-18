@@ -1,5 +1,9 @@
 import { Injectable, NestMiddleware } from '@nestjs/common';
-import { Request, Response } from 'express';
+import { NextFunction, Request, Response } from 'express';
+import {
+  correlationIdStorage,
+  generateCorrelationId,
+} from './correlation-id.storage';
 // NOTE: NextFunction is used below but never imported. Add it:
 // import { Request, Response, NextFunction } from 'express';
 
@@ -15,8 +19,7 @@ import { Request, Response } from 'express';
  *   3. Stored in async local storage so it's available anywhere in the
  *      call chain without passing it around manually (e.g. in a logger)
  */
-// NOTE: `Injectable` is imported but the decorator is missing. Add
-// @Injectable() above the class so Nest can manage it as a provider.
+@Injectable()
 export class CorrelationIdMiddleware implements NestMiddleware {
   use(req: Request, res: Response, next: NextFunction) {
     // Reuse the incoming x-request-id if present, otherwise generate a fresh one.
@@ -24,9 +27,7 @@ export class CorrelationIdMiddleware implements NestMiddleware {
     const requestId = generateCorrelationId(req.headers['x-request-id']);
 
     // Make the ID available to downstream handlers via the request object.
-    // NOTE: `requestId` isn't on Express's Request type by default, so you'll
-    // need a type augmentation (declaration merging) for this to compile.
-    req.requestId = requestId;
+    (req as Request & { requestId?: string }).requestId = requestId;
 
     // Return the ID to the client so they can quote it when reporting issues
     // and so it can be correlated with server-side logs.
