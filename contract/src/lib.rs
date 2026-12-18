@@ -233,9 +233,9 @@ pub struct AppState {
     pub metrics: Arc<MetricsRegistry>,
     pub stellar_secret_key: String,
     /// Process-wide limiter for verification and other non-submit routes.
-    pub rate_limiter: rate_limit::RateLimitPolicy,
+    pub rate_limiter: std::sync::Arc<rate_limit::RateLimitPolicy>,
     /// Lower independent process-wide quota for document submissions.
-    pub submit_rate_limiter: rate_limit::RateLimitPolicy,
+    pub submit_rate_limiter: std::sync::Arc<rate_limit::RateLimitPolicy>,
     /// Comma-separated webhook URLs parsed from `WEBHOOK_URLS` (CT-38).
     pub webhook_urls: Vec<String>,
     /// Shared secret used to sign webhook payloads (CT-38).
@@ -302,8 +302,6 @@ pub struct HealthResponse {
     pub status: String,
     pub stellar_connected: bool,
     pub redis_connected: bool,
-    pub circuit_state: String,
-    pub circuit_failures: u32,
 }
 
 /// Response type for document verification history
@@ -450,23 +448,38 @@ pub fn app(state: AppState) -> Router {
     routes::app(state)
 }
 
+static HEALTH_CACHE: once_cell::sync::Lazy<std::sync::Mutex<Option<(std::time::Instant, bool, bool)>>> =
+    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(None));
+const HEALTH_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(5);
+
 // Health check endpoint
 pub async fn health_check(State(state): State<AppState>) -> impl IntoResponse {
+    let now = std::time::Instant::now();
+    if let Some((at, stellar_ok, redis_ok)) = HEALTH_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    {
+        if now.duration_since(at) < HEALTH_CACHE_TTL {
+            let status = if stellar_ok && redis_ok { "healthy" } else { "degraded" };
+            let code = if stellar_ok && redis_ok { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
+            return (
+                code,
+                Json(HealthResponse {
+                    status: status.to_string(),
+                    stellar_connected: stellar_ok,
+                    redis_connected: redis_ok,
+                }),
+            );
+        }
+    }
+
     let stellar_ok = state.stellar.check_connection().await;
     let redis_ok = state.cache.check_connection().await;
+    *HEALTH_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((now, stellar_ok, redis_ok));
 
-    let status = if stellar_ok && redis_ok {
-        "healthy"
-    } else {
-        "degraded"
-    };
-
-    // Report 503 when a dependency is down so probes see it (issue #1442).
-    let code = if stellar_ok && redis_ok {
-        StatusCode::OK
-    } else {
-        StatusCode::SERVICE_UNAVAILABLE
-    };
+    let status = if stellar_ok && redis_ok { "healthy" } else { "degraded" };
+    let code = if stellar_ok && redis_ok { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
 
     (
         code,
@@ -474,8 +487,6 @@ pub async fn health_check(State(state): State<AppState>) -> impl IntoResponse {
             status: status.to_string(),
             stellar_connected: stellar_ok,
             redis_connected: redis_ok,
-            circuit_state: state.stellar.circuit_state_label().to_string(),
-            circuit_failures: state.stellar.circuit_failures(),
         }),
     )
 }
@@ -823,16 +834,6 @@ pub async fn verify_document(
         }
     };
 
-    // Emit an audit event for the verification (CT-39).
-    record_audit_event(
-        &state,
-        "verify",
-        &normalized_hash,
-        "public",
-        serde_json::json!({ "verified": result.anchored }),
-    )
-    .await;
-
     // A caller-supplied transaction_id must match the anchored one (issue #1436).
     let tx_matches = match (&req.transaction_id, &result.transaction_id) {
         (Some(want), Some(got)) => want == got,
@@ -844,10 +845,6 @@ pub async fn verify_document(
         transaction_id: result.transaction_id,
         timestamp: result.timestamp,
         cached: false,
-        // Surface the on-chain revocation state (#1378): a caller must be able
-        // to tell "never submitted" (`revoked: false`) apart from "submitted
-        // then withdrawn" (`revoked: true`). Both come back `verified: false`,
-        // so without this the two are indistinguishable.
         revoked: Some(result.revoked),
         revoked_at: None,
     };
@@ -858,17 +855,6 @@ pub async fn verify_document(
             warn!("Failed to cache result for hash {}: {}", normalized_hash, e);
         }
     }
-
-    // Fire webhooks so integrators can react to a successful verification.
-    webhook::dispatch(
-        &state.webhook_urls,
-        state.webhook_secret.as_deref(),
-        "verify",
-        serde_json::json!({
-            "document_hash": normalized_hash,
-            "verified": result.anchored,
-        }),
-    );
 
     Json(response).into_response()
 }

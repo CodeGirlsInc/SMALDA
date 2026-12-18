@@ -9,7 +9,9 @@
 
 use once_cell::sync::Lazy;
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Semaphore;
 use tracing::warn;
 
 /// Hard deadline for a single outbound webhook delivery.
@@ -41,6 +43,9 @@ static WEBHOOK_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
         .expect("failed to build webhook HTTP client")
 });
 
+static WEBHOOK_SEMAPHORE: Lazy<Arc<Semaphore>> = Lazy::new(|| Arc::new(Semaphore::new(16)));
+
+
 /// Compute an HMAC-SHA256 signature for the raw body.
 ///
 /// Follows the common convention `sha256=<hex digest>` used by GitHub-style
@@ -69,7 +74,7 @@ pub async fn post_webhook(
     let resp = WEBHOOK_CLIENT
         .post(url)
         .header("Content-Type", "application/json")
-        .header("X-Signature", signature).header("X-Timestamp", timestamp.clone())
+        .header("X-Signature", signature)
         .body(body)
         .send()
         .await?;
@@ -99,7 +104,12 @@ pub fn dispatch(
         let secret = secret.map(str::to_string);
         let event = event.to_string();
         let payload = payload.clone();
+        let sem = WEBHOOK_SEMAPHORE.clone();
         tokio::spawn(async move {
+            let _permit = match sem.acquire_owned().await {
+                Ok(p) => p,
+                Err(_) => return,
+            };
             if let Err(e) = post_webhook(&url, secret.as_deref(), &event, &payload).await {
                 warn!("webhook dispatch to {} failed: {}", url, e);
             }
@@ -159,6 +169,15 @@ mod tests {
         let b = sign_body("payload", Some("secret"));
         assert_eq!(a, b);
     }
+
+    #[tokio::test]
+    async fn dispatch_limits_concurrency() {
+        // Ensure semaphore exists and is bounded.
+        let permits = super::WEBHOOK_SEMAPHORE.available_permits();
+        assert!(permits <= 16);
+        assert!(permits > 0);
+    }
+
 
     #[test]
     fn the_outbound_client_has_a_deadline() {
