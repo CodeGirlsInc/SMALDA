@@ -4,10 +4,10 @@ import React, { useCallback, useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import { SearchX } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
+import { StatusBadge } from "@/components/documents/StatusBadge";
 import { request, requestBlobWithFilename } from "@/lib/api-client";
 import { apiUrl } from "@/lib/api-config";
 import {
-  DOCUMENT_STATUS_HINTS,
   DOCUMENT_STATUS_LABELS,
   DOCUMENT_STATUS_VALUES,
   normalizeDocumentStatus,
@@ -75,28 +75,6 @@ function SectionCard({
       )}
       <div className="mt-4">{children}</div>
     </section>
-  );
-}
-
-function StatusBadge({ status }: { status: DocumentStatus }) {
-  const t = useTranslations("documents.status");
-  const styles: Record<DocumentStatus, string> = {
-    verified: "bg-green-100 text-green-800",
-    pending: "bg-yellow-100 text-yellow-800",
-    analyzing: "bg-blue-100 text-blue-800",
-    flagged: "bg-orange-100 text-orange-800",
-    rejected: "bg-red-100 text-red-800",
-    analyzed: "bg-teal-100 text-teal-800",
-    revoked: "bg-gray-200 text-gray-700",
-    failed_analysis: "bg-red-100 text-red-800",
-  };
-  return (
-    <span
-      title={DOCUMENT_STATUS_HINTS[status] ? t(DOCUMENT_STATUS_HINTS[status]) : undefined}
-      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${styles[status]}`}
-    >
-      {t(DOCUMENT_STATUS_LABELS[status])}
-    </span>
   );
 }
 

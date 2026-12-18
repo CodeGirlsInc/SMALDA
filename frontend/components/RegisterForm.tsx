@@ -10,7 +10,11 @@ import {
   registerSchema,
   type RegisterFormValues,
 } from "@/app/schemas/register.schema";
-import { passwordPolicy, PASSWORD_MIN_LENGTH } from "@/lib/schemas/auth";
+import {
+  getFailedPasswordRequirements,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_REQUIREMENTS,
+} from "@/lib/schemas/auth";
 import { Link, useRouter } from "@/i18n/navigation";
 import {
   Button,
@@ -20,14 +24,6 @@ import {
   CardHeader,
   Input,
 } from "@/components/ui";
-
-const PASSWORD_REQUIREMENTS = [
-  { id: "length", message: "auth.register.errors.passwordMin" },
-  { id: "uppercase", message: "auth.register.errors.passwordUppercase" },
-  { id: "lowercase", message: "auth.register.errors.passwordLowercase" },
-  { id: "number", message: "auth.register.errors.passwordNumber" },
-  { id: "special", message: "auth.register.errors.passwordSpecial" },
-] as const;
 
 const COMMON_PASSWORDS = new Set([
   "abc123!",
@@ -74,13 +70,6 @@ export interface PasswordStrength {
 function hasSequentialRun(password: string): boolean {
   const normalized = password.toLowerCase();
   return SEQUENTIAL_RUNS.some((run) => normalized.includes(run));
-}
-
-function getFailedPasswordRequirements(password: string): Set<string> {
-  const result = passwordPolicy.safeParse(password);
-  return new Set(
-    result.success ? [] : result.error.issues.map((issue) => issue.message),
-  );
 }
 
 export function getPasswordStrength(password: string): PasswordStrength {
