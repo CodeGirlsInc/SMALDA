@@ -8,7 +8,7 @@
 #              stellar-doc-verifier:local
 
 # Base toolchain stage: install cargo-chef for reproducible dependency caching.
-FROM rust:1.82-slim-bookworm AS chef
+FROM rust:1.89-slim-bookworm AS chef
 RUN cargo install --locked cargo-chef
 WORKDIR /build
 ENV CARGO_TERM_COLOR=always

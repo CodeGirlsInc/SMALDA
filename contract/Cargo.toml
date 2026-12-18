@@ -80,7 +80,7 @@ anyhow = "1.0"
 sha2 = "0.10"
 hmac = "0.12"
 hex = "0.4"
-chrono = "0.4.43"
+chrono = { version = "0.4.43", features = ["serde"] }
 base64 = "0.22"
 rand = "0.8"
 uuid = { version = "1", features = ["v4"] }
@@ -90,6 +90,9 @@ async-trait = "0.1"
 once_cell = "1.19"
 
 [dev-dependencies]
+tower = { version = "0.4", features = ["util"] }
+# reqwest 0.11 is built on http 0.2; tests convert these into reqwest::Response.
+http02 = { package = "http", version = "0.2" }
 httpmock = "0.7"
 axum-test = "16.4.1"
 criterion = { version = "0.5", default-features = false }

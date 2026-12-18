@@ -221,6 +221,15 @@ async fn require_write_auth(
     req: Request<Body>,
     next: Next,
 ) -> Response {
+    if state.read_only {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(ValidationErrorResponse {
+                error: "service is running in read-only mode".to_string(),
+            }),
+        )
+            .into_response();
+    }
     let Some(expected) = state.write_api_token.as_deref() else {
         return next.run(req).await;
     };
@@ -270,6 +279,23 @@ pub struct AppState {
     /// Bearer token guarding `/audit` (#1684). `None` leaves it open, which is
     /// only intended for local development.
     pub audit_token: Option<String>,
+    /// Account anchors are read from in read-only mode (`STELLAR_ANCHOR_ACCOUNT`).
+    pub stellar_anchor_account: Option<String>,
+    /// When set, no signing key is needed and write routes are refused (#1679).
+    pub read_only: bool,
+    /// Seconds to cache positive verification results (`CACHE_VERIFICATION_TTL`).
+    pub cache_verification_ttl: u64,
+}
+
+impl AppState {
+    /// Account holding the anchors: the configured one in read-only mode,
+    /// otherwise the one derived from the signing key.
+    pub fn anchor_account_id(&self) -> anyhow::Result<String> {
+        match &self.stellar_anchor_account {
+            Some(account) if self.read_only => Ok(account.clone()),
+            _ => derive_account_id(&self.stellar_secret_key),
+        }
+    }
 }
 
 // Request/Response types
@@ -415,11 +441,16 @@ fn map_validation_error(err: HashValidationError) -> (StatusCode, ValidationErro
     )
 }
 
+/// Bounded audit list. Deliberately not `audit:events`: existing deployments hold
+/// a plain string there, and `LPUSH` onto it would fail with `WRONGTYPE`.
+const AUDIT_LIST_KEY: &str = "audit:events:list";
+/// Pre-#1681 storage: one JSON array, oldest first. Read-only from here on.
+const LEGACY_AUDIT_KEY: &str = "audit:events";
+
 /// Persist an audit event for a document operation (CT-39).
 ///
-/// Events are appended to a single `audit:events` list in the cache backend
-/// and read back by `GET /audit`. Failures are logged, never propagated to
-/// the caller, so auditing can never break the request path.
+/// Events are appended to a bounded list so concurrent
+/// writers do not clobber each other and storage stays bounded.
 async fn record_audit_event(
     state: &AppState,
     event_type: &str,
@@ -427,8 +458,7 @@ async fn record_audit_event(
     actor: &str,
     data: serde_json::Value,
 ) {
-    const AUDIT_TTL: u64 = 60 * 60 * 24 * 365; // 1 year
-    const AUDIT_KEY: &str = "audit:events";
+    const AUDIT_MAX_EVENTS: usize = 10_000;
 
     let event = Event::new(
         aggregate_id.to_string(),
@@ -437,13 +467,19 @@ async fn record_audit_event(
         actor.to_string(),
     );
 
-    let mut events: Vec<Event> = match state.cache.get(AUDIT_KEY).await {
-        Ok(Some(existing)) => existing,
-        _ => Vec::new(),
+    let serialized = match serde_json::to_string(&event) {
+        Ok(s) => s,
+        Err(e) => {
+            warn!("Failed to serialize audit event: {}", e);
+            return;
+        }
     };
-    events.push(event);
 
-    if let Err(e) = state.cache.set(AUDIT_KEY, &events, AUDIT_TTL).await {
+    if let Err(e) = state
+        .cache
+        .push_bounded(AUDIT_LIST_KEY, &serialized, AUDIT_MAX_EVENTS)
+        .await
+    {
         warn!("Failed to persist audit event: {}", e);
     }
 }
@@ -460,38 +496,42 @@ pub async fn audit_log_handler(
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    let expected = state.audit_token.as_deref();
-    let Some(expected) = expected else {
-        let mut events: Vec<Event> = match state.cache.get("audit:events").await {
-            Ok(Some(events)) => events,
-            _ => Vec::new(),
-        };
-        events.reverse();
-        events.truncate(100);
-        return Json(events).into_response();
-    };
-
-    let supplied = extract_bearer(&headers).unwrap_or("");
-    if !constant_time_eq(supplied.as_bytes(), expected.as_bytes()) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error":"audit endpoint requires a valid bearer token"})),
-        )
-            .into_response();
+    if let Some(expected) = state.audit_token.as_deref() {
+        let supplied = extract_bearer(&headers).unwrap_or("");
+        if !constant_time_eq(supplied.as_bytes(), expected.as_bytes()) {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(serde_json::json!({"error":"audit endpoint requires a valid bearer token"})),
+            )
+                .into_response();
+        }
     }
 
     let limit = headers
-        .get("x-limit")
+        .get("x-audit-limit")
+        .or_else(|| headers.get("x-limit"))
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(100)
-        .clamp(1, 500);
-    let mut events: Vec<Event> = match state.cache.get("audit:events").await {
-        Ok(Some(events)) => events,
-        _ => Vec::new(),
-    };
-    events.reverse();
-    events.truncate(limit);
+        .clamp(1, 1000);
+
+    // The list is pushed at the head, so it already reads newest first.
+    let raw = state
+        .cache
+        .list_range(AUDIT_LIST_KEY, 0, limit as isize - 1)
+        .await
+        .unwrap_or_default();
+    let mut events: Vec<Event> = raw
+        .into_iter()
+        .filter_map(|s| serde_json::from_str::<Event>(&s).ok())
+        .collect();
+    // Top up with events written before the move to a bounded list.
+    if events.len() < limit {
+        if let Ok(Some(legacy)) = state.cache.get::<Vec<Event>>(LEGACY_AUDIT_KEY).await {
+            let missing = limit - events.len();
+            events.extend(legacy.into_iter().rev().take(missing));
+        }
+    }
     Json(events).into_response()
 }
 
@@ -567,7 +607,7 @@ async fn find_anchor(state: &AppState, hash: &str) -> Option<Option<String>> {
     if let Ok(Some(existing)) = state.cache.get::<SubmitResponse>(&key).await {
         return Some(existing.transaction_id);
     }
-    let account = derive_account_id(&state.stellar_secret_key).ok()?;
+    let account = state.anchor_account_id().ok()?;
     match state.stellar.verify_hash(hash, &account).await {
         Ok(record) if record.anchored => Some(record.transaction_id),
         _ => None,
@@ -743,7 +783,7 @@ pub async fn record_transfer(
         }));
     }
 
-    let anchor_account_id = derive_account_id(&state.stellar_secret_key).map_err(|e| {
+    let anchor_account_id = state.anchor_account_id().map_err(|e| {
         warn!("Failed to derive anchor account id: {}", e);
         state.metrics.increment_error_count();
         (
@@ -838,7 +878,8 @@ pub async fn get_transfer_history(
     State(state): State<AppState>,
     Path(document_hash): Path<String>,
 ) -> Result<Json<Vec<TransferRecord>>, StatusCode> {
-    let key = format!("transfer:{}", document_hash);
+    // Records are written under the normalized hash.
+    let key = format!("transfer:{}", HashValidator::normalize(&document_hash));
     match state.cache.get::<Vec<TransferRecord>>(&key).await {
         Ok(Some(history)) => Ok(Json(history)),
         Ok(None) => Ok(Json(Vec::new())),
@@ -885,7 +926,7 @@ pub async fn verify_document(
 
     state.metrics.increment_cache_misses();
 
-    let anchor_account_id = match derive_account_id(&state.stellar_secret_key) {
+    let anchor_account_id = match state.anchor_account_id() {
         Ok(id) => id,
         Err(e) => {
             warn!("Failed to derive anchor account id: {}", e);
@@ -925,7 +966,7 @@ pub async fn verify_document(
 
     // Cache positive results so repeat verifications skip Horizon (issue #1437).
     if response.verified {
-        if let Err(e) = state.cache.set(&normalized_hash, &response, 3600).await {
+        if let Err(e) = state.cache.set(&normalized_hash, &response, state.cache_verification_ttl).await {
             warn!("Failed to cache result for hash {}: {}", normalized_hash, e);
         }
     }
@@ -976,7 +1017,7 @@ pub async fn verify_document_history(
         .into_response();
     }
 
-    let account_id = match derive_account_id(&state.stellar_secret_key) {
+    let account_id = match state.anchor_account_id() {
         Ok(id) => id,
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
@@ -1113,7 +1154,7 @@ async fn verify_single_hash(state: &AppState, hash: String) -> BatchVerifyItem {
 
     state.metrics.increment_cache_misses();
 
-    let anchor_account_id = match derive_account_id(&state.stellar_secret_key) {
+    let anchor_account_id = match state.anchor_account_id() {
         Ok(id) => id,
         Err(e) => {
             warn!("Failed to derive anchor account id: {}", e);
@@ -1165,7 +1206,7 @@ async fn verify_single_hash(state: &AppState, hash: String) -> BatchVerifyItem {
 
     if let Err(e) = state
         .cache
-        .set(&normalized_hash, &cache_response, 3600)
+        .set(&normalized_hash, &cache_response, state.cache_verification_ttl)
         .await
     {
         warn!("Failed to cache result for hash {}: {}", normalized_hash, e);

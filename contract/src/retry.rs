@@ -115,6 +115,15 @@ impl Default for RetryPolicy {
 }
 
 impl RetryPolicy {
+    /// Policy with the default backoff cap, multiplier and jitter.
+    pub fn new(max_attempts: u32, initial_backoff: Duration) -> Self {
+        Self {
+            max_attempts,
+            initial_backoff,
+            ..Self::default()
+        }
+    }
+
     /// Compute the backoff for retry index `retry_index` (0-based).
     pub fn backoff_for(&self, retry_index: u32) -> Duration {
         if self.multiplier <= 0.0 {

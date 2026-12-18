@@ -378,6 +378,9 @@ docker run -p 6379:6379 redis:7
 | `PORT` | no | `8080` | Must be `1`-`65535`. |
 | `STELLAR_HORIZON_URL` | no | `https://horizon-testnet.stellar.org` | Must be a valid URL. |
 | `STELLAR_SECRET_KEY` | **yes** | none | 56-character Stellar secret seed, starts with `S`. The single account all `ManageData` anchors are written to. |
+| `READ_ONLY` | no | `false` | Verification only; no secret key needed, write routes return 403. |
+| `STELLAR_ANCHOR_ACCOUNT` | with `READ_ONLY` | none | `G...` account to read anchors from. |
+| `AUDIT_API_TOKEN` | production | none | Bearer token for `GET /audit`. |
 | `REDIS_URL` | no | `redis://127.0.0.1:6379` | |
 | `RATE_LIMIT_PER_SECOND` | no | `10` | Verification and other non-submit routes; process-wide per instance. |
 | `RATE_LIMIT_BURST` | no | same as `RATE_LIMIT_PER_SECOND` | Non-zero burst capacity for verification and other routes. |

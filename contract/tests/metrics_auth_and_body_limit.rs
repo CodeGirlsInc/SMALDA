@@ -28,6 +28,9 @@ fn state_with_token(token: Option<&str>) -> AppState {
         metrics_token: token.map(str::to_string),
         write_api_token: None,
         audit_token: None,
+        stellar_anchor_account: None,
+        read_only: false,
+        cache_verification_ttl: 3600,
     }
 }
 

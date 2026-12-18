@@ -129,7 +129,7 @@ pub async fn health_ready(State(state): State<AppState>) -> Response {
     // operators can alert before submits start failing (see
     // docs/anchoring-capacity.md).
     let anchor_account = if horizon_ok {
-        match crate::stellar::derive_account_id(&state.stellar_secret_key) {
+        match state.anchor_account_id() {
             Ok(id) => state.stellar.account_capacity(&id).await.ok(),
             Err(_) => None,
         }
@@ -206,6 +206,9 @@ mod tests {
             cache: Arc::new(CacheBackend::InMemory(InMemoryCache::new())),
             metrics: Arc::new(MetricsRegistry::new()),
             stellar_secret_key: String::new(),
+            stellar_anchor_account: None,
+            read_only: false,
+            cache_verification_ttl: 3600,
             rate_limiter: build_rate_limiter(1000, 1000),
             submit_rate_limiter: build_rate_limiter(1000, 1000),
             webhook_urls: Vec::new(),

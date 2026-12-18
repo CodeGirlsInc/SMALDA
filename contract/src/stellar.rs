@@ -6,13 +6,18 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use stellar_base::{
     account::DataValue,
+    amount::Stroops,
     crypto::KeyPair,
     network::Network,
     operations::Operation,
-    transaction::{Transaction, TransactionEnvelope, MIN_BASE_FEE},
+    transaction::{Transaction, TransactionEnvelope},
     xdr::XDRSerialize,
 };
 use tracing::info;
+
+/// Network minimum fee per operation, in stroops. Mirrors
+/// `stellar_base::transaction::MIN_BASE_FEE`, which is a `Stroops`, not an integer.
+pub const MIN_BASE_FEE: u32 = 100;
 
 use crate::retry::{with_retry_and_cb, CircuitBreaker, CircuitState, RetryPolicy, RetryableError};
 
@@ -290,6 +295,12 @@ impl StellarClient {
             retry_policy: RetryPolicy::default(),
             base_fee: MIN_BASE_FEE,
         }
+    }
+
+    pub fn with_max_retries(mut self, max_retries: u32) -> Self {
+        // `max_attempts` counts the first try as well as the retries.
+        self.retry_policy.max_attempts = max_retries.saturating_add(1);
+        self
     }
 
     /// Build a client that submits transactions at `base_fee` stroops.
@@ -712,7 +723,7 @@ impl StellarClient {
 
         let network = self.horizon_network();
 
-        let mut tx = Transaction::builder(keypair.public_key().clone(), sequence, self.base_fee)
+        let mut tx = Transaction::builder(keypair.public_key().clone(), sequence, Stroops::new(i64::from(self.base_fee)))
             .add_operation(op)
             .into_transaction()
             .map_err(|e| anyhow!("Failed to build transaction: {:?}", e))?;
@@ -821,7 +832,7 @@ impl StellarClient {
 
         let network = self.horizon_network();
 
-        let mut tx = Transaction::builder(keypair.public_key().clone(), sequence, self.base_fee)
+        let mut tx = Transaction::builder(keypair.public_key().clone(), sequence, Stroops::new(i64::from(self.base_fee)))
             .add_operation(op)
             .into_transaction()
             .map_err(|e| anyhow!("Failed to build transaction: {:?}", e))?;
@@ -938,7 +949,7 @@ impl StellarClient {
 
         let network = self.horizon_network();
 
-        let mut tx = Transaction::builder(keypair.public_key().clone(), sequence, self.base_fee)
+        let mut tx = Transaction::builder(keypair.public_key().clone(), sequence, Stroops::new(i64::from(self.base_fee)))
             .add_operation(op)
             .into_transaction()
             .map_err(|e| anyhow!("Failed to build transaction: {:?}", e))?;
@@ -1103,7 +1114,7 @@ mod tests {
             when.method(GET).path(format!("/accounts/{}", TEST_ACCOUNT));
             then.status(200).json_body(serde_json::json!({
                 "sequence": "1",
-                "data": { (data_key): raw_value }
+                "data": { (data_key.clone()): raw_value }
             }));
         });
 
@@ -1305,12 +1316,12 @@ mod tests {
         // Horizon expects a rate-limited caller to back off and retry, but the
         // response was previously handed straight to the caller as a failure.
         let last = LastResponse::default();
-        let resp = reqwest::Response::builder()
+        let resp = http02::Response::builder()
             .status(status_of(429))
             .body(Vec::new())
             .unwrap();
 
-        let err = classify_response(resp, "https://horizon.test/accounts/x", &last)
+        let err = classify_response(resp.into(), "https://horizon.test/accounts/x", &last)
             .expect_err("429 must be retryable");
         let reason = err.into_string();
 
@@ -1320,37 +1331,37 @@ mod tests {
     #[test]
     fn a_429_retry_reason_includes_the_retry_after_header_when_present() {
         let last = LastResponse::default();
-        let resp = reqwest::Response::builder()
+        let resp = http02::Response::builder()
             .status(status_of(429))
             .header("Retry-After", "7")
             .body(Vec::new())
             .unwrap();
 
-        let err = classify_response(resp, "https://horizon.test/x", &last).unwrap_err();
+        let err = classify_response(resp.into(), "https://horizon.test/x", &last).unwrap_err();
         assert!(err.into_string().contains("Retry-After: 7"));
     }
 
     #[test]
     fn a_429_without_a_retry_after_header_is_still_retryable() {
         let last = LastResponse::default();
-        let resp = reqwest::Response::builder()
+        let resp = http02::Response::builder()
             .status(status_of(429))
             .body(Vec::new())
             .unwrap();
 
-        assert!(classify_response(resp, "https://horizon.test/x", &last).is_err());
+        assert!(classify_response(resp.into(), "https://horizon.test/x", &last).is_err());
     }
 
     #[test]
     fn server_errors_are_classified_as_retryable() {
         for code in [500u16, 502, 503, 504] {
             let last = LastResponse::default();
-            let resp = reqwest::Response::builder()
+            let resp = http02::Response::builder()
                 .status(status_of(code))
                 .body(Vec::new())
                 .unwrap();
 
-            if classify_response(resp, "https://horizon.test/x", &last).is_err() {
+            if classify_response(resp.into(), "https://horizon.test/x", &last).is_err() {
                 continue;
             }
             panic!("{code} should be retried, not returned to the caller");
@@ -1363,12 +1374,12 @@ mod tests {
         // and callers already format Horizon's body into a good message.
         for code in [400u16, 401, 403, 404, 422] {
             let last = LastResponse::default();
-            let resp = reqwest::Response::builder()
+            let resp = http02::Response::builder()
                 .status(status_of(code))
                 .body(Vec::new())
                 .unwrap();
 
-            let returned = classify_response(resp, "https://horizon.test/x", &last)
+            let returned = classify_response(resp.into(), "https://horizon.test/x", &last)
                 .unwrap_or_else(|_| panic!("{code} must not be retried"));
             assert_eq!(returned.status(), status_of(code));
         }
@@ -1378,12 +1389,12 @@ mod tests {
     fn successes_are_returned_untouched() {
         for code in [200u16, 201, 204] {
             let last = LastResponse::default();
-            let resp = reqwest::Response::builder()
+            let resp = http02::Response::builder()
                 .status(status_of(code))
                 .body(Vec::new())
                 .unwrap();
 
-            let returned = classify_response(resp, "https://horizon.test/x", &last).unwrap();
+            let returned = classify_response(resp.into(), "https://horizon.test/x", &last).unwrap();
             assert_eq!(returned.status(), status_of(code));
         }
     }
@@ -1393,12 +1404,12 @@ mod tests {
         // Without this, a retry-exhausted 429 reaches the caller as an opaque
         // string and Horizon's actual error body is lost.
         let last = LastResponse::default();
-        let resp = reqwest::Response::builder()
+        let resp = http02::Response::builder()
             .status(status_of(429))
             .body(Vec::new())
             .unwrap();
 
-        classify_response(resp, "https://horizon.test/x", &last).unwrap_err();
+        classify_response(resp.into(), "https://horizon.test/x", &last).unwrap_err();
 
         let stashed = last.take().expect("a retryable response must be stashed");
         assert_eq!(stashed.status(), status_of(429));
@@ -1412,11 +1423,11 @@ mod tests {
             "an empty slot must not hand back a response"
         );
 
-        let resp = reqwest::Response::builder()
+        let resp = http02::Response::builder()
             .status(status_of(503))
             .body(Vec::new())
             .unwrap();
-        last.store(resp);
+        last.store(resp.into());
 
         assert!(last.take().is_some());
         assert!(
@@ -1430,11 +1441,11 @@ mod tests {
         // The behaviour that keeps callers working: Horizon's own error body is
         // more useful to a caller than "retry budget exhausted".
         let last = LastResponse::default();
-        let resp = reqwest::Response::builder()
+        let resp = http02::Response::builder()
             .status(status_of(429))
             .body("rate limited".to_string())
             .unwrap();
-        last.store(resp);
+        last.store(resp.into());
 
         let outcome: Result<reqwest::Response, RetryableError> =
             Err(RetryableError::Retryable("budget exhausted".into()));

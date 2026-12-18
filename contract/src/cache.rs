@@ -92,6 +92,20 @@ impl CacheBackend {
             Self::InMemory(c) => c.delete(key).await,
         }
     }
+
+    pub async fn push_bounded(&self, key: &str, value: &str, max_len: usize) -> Result<()> {
+        match self {
+            Self::Redis(c) => c.push_bounded(key, value, max_len).await,
+            Self::InMemory(c) => c.push_bounded(key, value, max_len).await,
+        }
+    }
+
+    pub async fn list_range(&self, key: &str, start: isize, stop: isize) -> Result<Vec<String>> {
+        match self {
+            Self::Redis(c) => c.list_range(key, start, stop).await,
+            Self::InMemory(c) => c.list_range(key, start, stop).await,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -170,7 +184,7 @@ impl RedisCache {
         Fut: std::future::Future<Output = Result<T, RetryableError>>,
     {
         let policy = Self::op_policy();
-        let breaker = Arc::new(CircuitBreaker::with_defaults());
+        let breaker = CircuitBreaker::with_defaults();
 
         with_retry_and_cb(&breaker, &policy, op)
             .await
@@ -239,6 +253,53 @@ impl RedisCache {
         })
         .await
     }
+
+    async fn push_bounded(&self, key: &str, value: &str, max_len: usize) -> Result<()> {
+        let mut conn = self.connection.clone();
+        let key = key.to_string();
+        let value = value.to_string();
+        self.with_retry("lpush+ltrim", move || {
+            let mut conn = conn.clone();
+            let key = key.clone();
+            let value = value.clone();
+            async move {
+                let _: () = redis::cmd("LPUSH")
+                    .arg(&key)
+                    .arg(&value)
+                    .query_async(&mut conn)
+                    .await
+                    .map_err(|e| RetryableError::Retryable(format!("redis LPUSH failed: {e}")))?;
+                let _: () = redis::cmd("LTRIM")
+                    .arg(&key)
+                    .arg(0isize)
+                    .arg((max_len as isize) - 1)
+                    .query_async(&mut conn)
+                    .await
+                    .map_err(|e| RetryableError::Retryable(format!("redis LTRIM failed: {e}")))?;
+                Ok(())
+            }
+        })
+        .await
+    }
+
+    async fn list_range(&self, key: &str, start: isize, stop: isize) -> Result<Vec<String>> {
+        let mut conn = self.connection.clone();
+        let key = key.to_string();
+        self.with_retry("lrange", move || {
+            let mut conn = conn.clone();
+            let key = key.clone();
+            async move {
+                redis::cmd("LRANGE")
+                    .arg(&key)
+                    .arg(start)
+                    .arg(stop)
+                    .query_async::<_, Vec<String>>(&mut conn)
+                    .await
+                    .map_err(|e| RetryableError::Retryable(format!("redis LRANGE failed: {e}")))
+            }
+        })
+        .await
+    }
 }
 
 #[derive(Clone)]
@@ -250,6 +311,7 @@ struct CacheEntry {
 #[derive(Clone)]
 pub struct InMemoryCache {
     store: Arc<RwLock<HashMap<String, CacheEntry>>>,
+    lists: Arc<RwLock<HashMap<String, Vec<String>>>>,
 }
 
 impl Default for InMemoryCache {
@@ -262,6 +324,7 @@ impl InMemoryCache {
     pub fn new() -> Self {
         Self {
             store: Arc::new(RwLock::new(HashMap::new())),
+            lists: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -305,7 +368,31 @@ impl InMemoryCache {
     async fn delete(&self, key: &str) -> Result<()> {
         let mut store = self.store.write().await;
         store.remove(key);
+        let mut lists = self.lists.write().await;
+        lists.remove(key);
         Ok(())
+    }
+
+    async fn push_bounded(&self, key: &str, value: &str, max_len: usize) -> Result<()> {
+        let mut lists = self.lists.write().await;
+        let list = lists.entry(key.to_string()).or_default();
+        list.insert(0, value.to_string());
+        if list.len() > max_len {
+            list.truncate(max_len);
+        }
+        Ok(())
+    }
+
+    async fn list_range(&self, key: &str, start: isize, stop: isize) -> Result<Vec<String>> {
+        let lists = self.lists.read().await;
+        let Some(list) = lists.get(key) else { return Ok(Vec::new()); };
+        let len = list.len() as isize;
+        let s = if start < 0 { len + start } else { start }.max(0) as usize;
+        let e = if stop < 0 { len + stop } else { stop }.max(-1);
+        if e < 0 { return Ok(Vec::new()); }
+        let e = (e as usize).min(list.len().saturating_sub(1));
+        if s > e || s >= list.len() { return Ok(Vec::new()); }
+        Ok(list[s..=e].to_vec())
     }
 }
 
@@ -473,7 +560,7 @@ mod tests {
         // it should say how many attempts were made and name the URL, so an
         // operator can tell "Redis is down" from "the URL is wrong".
         let result = RedisCache::new("redis://127.0.0.1:6390").await;
-        let err = result.expect_err("an unreachable Redis must not succeed");
+        let err = result.err().expect("an unreachable Redis must not succeed");
 
         let message = format!("{err:#}");
         assert!(

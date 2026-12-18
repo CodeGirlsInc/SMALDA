@@ -112,7 +112,7 @@ async fn the_full_document_lifecycle_composes_for_one_document() {
         }))
         .await;
     assert_eq!(
-        transfer.status(),
+        transfer.status_code(),
         StatusCode::NOT_FOUND,
         "transferring an unanchored document must be a client error, not a server error: {}",
         transfer.text()
@@ -175,6 +175,9 @@ fn make_state(horizon_url: &str) -> AppState {
         metrics_token: None,
         write_api_token: None,
         audit_token: None,
+        stellar_anchor_account: None,
+        read_only: false,
+        cache_verification_ttl: 3600,
     }
 }
 
