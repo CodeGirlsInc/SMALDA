@@ -2,6 +2,14 @@
 
 Thank you for contributing!
 
+## Package manager
+
+This repository uses **npm** only (CI runs `npm ci`).
+
+- Commit `package-lock.json` at the repo root and under `backend/` / `frontend/`.
+- Do **not** add `pnpm-lock.yaml` or `yarn.lock`.
+- Install: `npm ci` (or `npm install` when intentionally updating the lockfile).
+
 ## Steps
 
 1. Fork the repo

@@ -1,0 +1,7 @@
+Deleted files (remove from git if still tracked):
+  pnpm-lock.yaml
+  backend/pnpm-lock.yaml
+
+After merging package.json changes, run in backend/:
+  npm install
+to refresh package-lock.json without the removed deps.

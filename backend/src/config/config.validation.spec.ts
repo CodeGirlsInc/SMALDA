@@ -18,7 +18,7 @@ function validEnv(): Record<string, string> {
     REDIS_HOST: 'localhost',
     REDIS_PORT: '6379',
     STELLAR_NETWORK: 'Test SDF Network ; September 2015',
-    STELLAR_SECRET_KEY: 'SAEXAMPLEKEY',
+    STELLAR_SECRET_KEY: 'SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
     STELLAR_HORIZON_URL: 'https://horizon-testnet.stellar.org',
     JWT_SECRET: 'a'.repeat(32),
     JWT_EXPIRATION: '15m',
@@ -191,6 +191,33 @@ describe('ConfigValidationSchema', () => {
       expect(error).toBeDefined();
       expect(error!.message).toContain('STELLAR_SECRET_KEY');
     });
+
+    it('rejects invalid STELLAR_SECRET_KEY seed format (placeholder from .env.example)', () => {
+      const env = validEnv();
+      env.STELLAR_SECRET_KEY = 'your-stellar-secret-key';
+      const { error } = validate(env);
+      expect(error).toBeDefined();
+      expect(error!.message).toMatch(/STELLAR_SECRET_KEY|base32|seed/i);
+    });
+
+    it('rejects short STELLAR_SECRET_KEY values', () => {
+      const env = validEnv();
+      env.STELLAR_SECRET_KEY = 'SAEXAMPLEKEY';
+      const { error } = validate(env);
+      expect(error).toBeDefined();
+      expect(error!.message).toContain('STELLAR_SECRET_KEY');
+    });
+
+    it('accepts OVERLAP_PROXIMITY_KM default and rejects negative values', () => {
+      const env = validEnv();
+      const { error: ok } = validate(env);
+      expect(ok).toBeUndefined();
+      env.OVERLAP_PROXIMITY_KM = '-1';
+      const { error } = validate(env);
+      expect(error).toBeDefined();
+      expect(error!.message).toMatch(/OVERLAP_PROXIMITY_KM/);
+    });
+
 
     it('should reject when DATABASE_HOST is missing', () => {
       const env = validEnv();

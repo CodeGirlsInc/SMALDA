@@ -112,11 +112,14 @@ export const ConfigValidationSchema = Joi.object({
       otherwise: Joi.string().default('Test SDF Network ; September 2015'),
     }),
 
-  STELLAR_SECRET_KEY: Joi.string().when('NODE_ENV', {
-    is: 'production',
-    then: notPlaceholder.required(),
-    otherwise: Joi.string().required(),
-  }),
+  STELLAR_SECRET_KEY: Joi.string()
+    .pattern(/^S[A-Z2-7]{55}$/)
+    .required()
+    .messages({
+      'string.pattern.base':
+        'STELLAR_SECRET_KEY must be a valid Stellar secret seed (S + 55 base32 characters A–Z/2–7). Replace the .env.example placeholder with a key from `stellar keys generate`.',
+      'any.required': 'STELLAR_SECRET_KEY is required',
+    }),
   STELLAR_HORIZON_URL: Joi.string().uri().required(),
 
   // Maximum stroops per Stellar transaction. The effective fee is the lower
@@ -225,6 +228,9 @@ export const ConfigValidationSchema = Joi.object({
 
   // ── Per-user upload quota ─────────────────────────────────────────────────
   USER_DOCUMENT_QUOTA: Joi.number().default(20),
+  // Max claim proximity (km) for overlap risk; must be non-negative.
+  OVERLAP_PROXIMITY_KM: Joi.number().min(0).default(0.1),
+
 
   // ── Date parsing ──────────────────────────────────────────────────────────
   DATE_ORDER: Joi.string().valid('DMY', 'MDY').default('DMY'),
