@@ -218,7 +218,6 @@ describe('ConfigValidationSchema', () => {
       expect(error!.message).toMatch(/OVERLAP_PROXIMITY_KM/);
     });
 
-
     it('should reject when DATABASE_HOST is missing', () => {
       const env = validEnv();
       delete env.DATABASE_HOST;

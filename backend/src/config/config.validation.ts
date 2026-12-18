@@ -118,6 +118,8 @@ export const ConfigValidationSchema = Joi.object({
     .messages({
       'string.pattern.base':
         'STELLAR_SECRET_KEY must be a valid Stellar secret seed (S + 55 base32 characters A–Z/2–7). Replace the .env.example placeholder with a key from `stellar keys generate`.',
+      'string.empty':
+        'STELLAR_SECRET_KEY is empty. Set it to a Stellar secret seed, for example one from `stellar keys generate`.',
       'any.required': 'STELLAR_SECRET_KEY is required',
     }),
   STELLAR_HORIZON_URL: Joi.string().uri().required(),
@@ -230,7 +232,6 @@ export const ConfigValidationSchema = Joi.object({
   USER_DOCUMENT_QUOTA: Joi.number().default(20),
   // Max claim proximity (km) for overlap risk; must be non-negative.
   OVERLAP_PROXIMITY_KM: Joi.number().min(0).default(0.1),
-
 
   // ── Date parsing ──────────────────────────────────────────────────────────
   DATE_ORDER: Joi.string().valid('DMY', 'MDY').default('DMY'),

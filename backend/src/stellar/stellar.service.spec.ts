@@ -103,7 +103,6 @@ describe('StellarService', () => {
       );
     });
 
-
     it('should throw a clear InternalServerErrorException for an invalid seed', () => {
       const { Keypair } = require('stellar-sdk');
       (Keypair.fromSecret as jest.Mock).mockImplementationOnce(() => {
