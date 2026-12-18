@@ -9,10 +9,6 @@
         "include": "contracts/**/*.json",
         "watchAssets": true
       }
-    ],
-    "migrations": {
-      "classPrefix": "",
-      "migrationsDir": "src/migrations"
-    }
+    ]
   }
 }

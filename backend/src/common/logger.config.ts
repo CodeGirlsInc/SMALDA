@@ -1,4 +1,4 @@
-﻿import { DynamicModule } from '@nestjs/common';
+import { DynamicModule } from '@nestjs/common';
 import { WinstonModule, WinstonModuleOptions } from 'nest-winston';
 import { format, transports } from 'winston';
 import { TransformableInfo } from 'logform';

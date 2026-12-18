@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
 import { register } from 'prom-client';
 
@@ -69,45 +70,30 @@ describe('MetricsController', () => {
 });
 
 describe('MetricsAuthGuard', () => {
-  const originalToken = process.env.METRICS_TOKEN;
-
-  afterEach(() => {
-    if (originalToken === undefined) {
-      delete process.env.METRICS_TOKEN;
-    } else {
-      process.env.METRICS_TOKEN = originalToken;
-    }
-  });
+  const guardWithToken = (token?: string) =>
+    new MetricsAuthGuard({ get: () => token } as unknown as ConfigService);
 
   it('returns 401 when no token is configured', () => {
-    delete process.env.METRICS_TOKEN;
     expect(() =>
-      new MetricsAuthGuard().canActivate(
-        contextWithHeader('Bearer anything'),
-      ),
+      guardWithToken().canActivate(contextWithHeader('Bearer anything')),
     ).toThrow(UnauthorizedException);
   });
 
   it('returns 401 when the bearer token is missing', () => {
-    process.env.METRICS_TOKEN = 's3cret';
-    expect(() => new MetricsAuthGuard().canActivate(contextWithHeader())).toThrow(
-      UnauthorizedException,
-    );
+    expect(() =>
+      guardWithToken('s3cret').canActivate(contextWithHeader()),
+    ).toThrow(UnauthorizedException);
   });
 
   it('returns 401 when the bearer token is wrong', () => {
-    process.env.METRICS_TOKEN = 's3cret';
     expect(() =>
-      new MetricsAuthGuard().canActivate(contextWithHeader('Bearer wrong')),
+      guardWithToken('s3cret').canActivate(contextWithHeader('Bearer wrong')),
     ).toThrow(UnauthorizedException);
   });
 
   it('allows a matching bearer token', () => {
-    process.env.METRICS_TOKEN = 's3cret';
     expect(
-      new MetricsAuthGuard().canActivate(
-        contextWithHeader('Bearer s3cret'),
-      ),
+      guardWithToken('s3cret').canActivate(contextWithHeader('Bearer s3cret')),
     ).toBe(true);
   });
 });

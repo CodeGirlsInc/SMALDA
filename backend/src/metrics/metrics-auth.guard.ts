@@ -13,13 +13,14 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { createHash, timingSafeEqual } from 'crypto';
 
 @Injectable()
 export class MetricsAuthGuard implements CanActivate {
   private readonly expectedToken: string | undefined;
 
-  constructor(private readonly configService: ConfigService) {
-    this.expectedToken = this.configService.get<string>('METRICS_TOKEN');
+  constructor(configService: ConfigService) {
+    this.expectedToken = configService.get<string>('METRICS_TOKEN');
   }
 
   canActivate(context: ExecutionContext): boolean {
@@ -34,7 +35,7 @@ export class MetricsAuthGuard implements CanActivate {
       scheme !== 'Bearer' ||
       !token ||
       rest.length > 0 ||
-      !this.tokensEqual(token, this.expectedToken!)
+      !this.tokensEqual(token, this.expectedToken)
     ) {
       throw new UnauthorizedException('Invalid or missing metrics token');
     }
@@ -42,8 +43,8 @@ export class MetricsAuthGuard implements CanActivate {
   }
 
   private tokensEqual(provided: string, expected: string): boolean {
-    const providedHash = Buffer.from(createHash('sha256').update(provided).digest());
-    const expectedHash = Buffer.from(createHash('sha256').update(expected).digest());
-    return providedHash.equals(expectedHash);
+    const providedHash = createHash('sha256').update(provided).digest();
+    const expectedHash = createHash('sha256').update(expected).digest();
+    return timingSafeEqual(providedHash, expectedHash);
   }
 }
