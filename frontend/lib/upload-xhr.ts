@@ -29,7 +29,6 @@ export function uploadWithProgress<T = unknown>(
   url: string,
   body: FormData,
   options: {
-    token?: string | null;
     onProgress?: (percent: number) => void;
   } = {},
 ): UploadHandle<T> {
@@ -38,9 +37,6 @@ export function uploadWithProgress<T = unknown>(
   const promise = new Promise<T>((resolve, reject) => {
     xhr.open("POST", url);
     xhr.withCredentials = true;
-    if (options.token) {
-      xhr.setRequestHeader("Authorization", `Bearer ${options.token}`);
-    }
 
     xhr.upload.onprogress = (event: ProgressEvent) => {
       if (!event.lengthComputable || event.total === 0) return;

@@ -10,6 +10,12 @@ import { ApiError, request } from "@/lib/api-client";
 import { riskUrl } from "@/lib/risk-url";
 import { apiUrl } from "@/lib/api-config";
 import {
+  DOCUMENT_STATUS_HINTS,
+  DOCUMENT_STATUS_LABELS,
+  normalizeDocumentStatus,
+  type DocumentStatus,
+} from "@/lib/schemas/document";
+import {
   Dialog,
   DialogClose,
   DialogContent,
@@ -26,15 +32,6 @@ import {
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────────────────────────────────────
-
-type DocumentStatus =
-  | "PENDING"
-  | "ANALYZING"
-  | "ANALYZED"
-  | "VERIFIED"
-  | "FLAGGED"
-  | "REJECTED"
-  | "REVOKED";
 
 interface DocumentDetail {
   id: string;
@@ -73,13 +70,14 @@ function truncateHash(hash: string, chars = 12): string {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const STATUS_BADGE: Record<DocumentStatus, string> = {
-  PENDING:   "bg-yellow-100 text-yellow-800",
-  ANALYZING: "bg-blue-100   text-blue-800",
-  ANALYZED:  "bg-teal-100   text-teal-800",
-  VERIFIED:  "bg-green-100  text-green-800",
-  FLAGGED:   "bg-orange-100 text-orange-800",
-  REJECTED:  "bg-red-100    text-red-800",
-  REVOKED:   "bg-gray-200   text-gray-700",
+  pending: "bg-yellow-100 text-yellow-800",
+  analyzing: "bg-blue-100 text-blue-800",
+  analyzed: "bg-teal-100 text-teal-800",
+  verified: "bg-green-100 text-green-800",
+  flagged: "bg-orange-100 text-orange-800",
+  rejected: "bg-red-100 text-red-800",
+  revoked: "bg-gray-200 text-gray-700",
+  failed_analysis: "bg-red-100 text-red-800",
 };
 
 const RISK_COLOUR = (score: number) => {
@@ -95,9 +93,23 @@ const RISK_COLOUR = (score: number) => {
 function StatusBadge({ status }: { status: DocumentStatus }) {
   const t = useTranslations("documents.status");
   return (
-    <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_BADGE[status] ?? "bg-gray-100 text-gray-700"}`}>
-      {t.has(status.toLowerCase()) ? t(status.toLowerCase()) : status}
-    </span>
+    <div>
+      <span
+        title={
+          DOCUMENT_STATUS_HINTS[status]
+            ? t(DOCUMENT_STATUS_HINTS[status])
+            : undefined
+        }
+        className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_BADGE[status]}`}
+      >
+        {t(DOCUMENT_STATUS_LABELS[status])}
+      </span>
+      {DOCUMENT_STATUS_HINTS[status] && (
+        <p className="mt-1 text-xs text-red-700">
+          {t(DOCUMENT_STATUS_HINTS[status])}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -159,28 +171,35 @@ function FlagCard({ flag }: { flag: RiskFlag }) {
   );
 }
 
-const STATUS_ORDER: DocumentStatus[] = ["PENDING", "ANALYZING", "ANALYZED", "VERIFIED"];
+const STATUS_ORDER: DocumentStatus[] = ["pending", "analyzing", "analyzed", "verified"];
 
 /** Vertical status timeline. */
 function StatusTimeline({ status }: { status: DocumentStatus }) {
   const t = useTranslations("documentDetail");
   const tStatus = useTranslations("documents.status");
   const steps = STATUS_ORDER;
-  // These replace the last step of the timeline instead of VERIFIED.
+  // These replace the last step of the timeline instead of "verified".
   const isFinalOverride =
-    status === "FLAGGED" || status === "REJECTED" || status === "REVOKED";
-  const currentIdx = steps.indexOf(isFinalOverride ? "VERIFIED" : status);
+    status === "flagged" || status === "rejected" || status === "revoked";
+  const currentIdx =
+    status === "failed_analysis"
+      ? steps.indexOf("analyzing")
+      : steps.indexOf(isFinalOverride ? "verified" : status);
 
   return (
     <ol className="relative ml-3 border-l border-gray-200" aria-label={t("timelineLabel")}>
       {steps.map((step, i) => {
-        const done = i < currentIdx || (status === "VERIFIED" && step === "VERIFIED");
+        const done = i < currentIdx || (status === "verified" && step === "verified");
         const active =
           i === currentIdx ||
-          (isFinalOverride && step === "VERIFIED");
-        const label = step === "VERIFIED"
-          ? (isFinalOverride ? status : "VERIFIED")
-          : step;
+          (status === "failed_analysis" && step === "analyzing") ||
+          (isFinalOverride && step === "verified");
+        const label =
+          status === "failed_analysis" && step === "analyzing"
+            ? "failed_analysis"
+            : step === "verified" && isFinalOverride
+              ? status
+              : step;
 
         return (
           <li key={step} className="mb-6 ml-6">
@@ -192,7 +211,7 @@ function StatusTimeline({ status }: { status: DocumentStatus }) {
               {done ? "✓" : i + 1}
             </span>
             <p className={`text-sm font-semibold ${active ? "text-blue-700" : done ? "text-gray-700" : "text-gray-400"}`}>
-              {tStatus.has(label.toLowerCase()) ? tStatus(label.toLowerCase()) : label}
+              {tStatus(DOCUMENT_STATUS_LABELS[label as DocumentStatus])}
             </p>
           </li>
         );
@@ -303,7 +322,10 @@ export default function DocumentDetailPage() {
         // Risk data is optional; a missing endpoint must not fail the page.
         request<RiskData>(riskUrl(path, locale)).catch(() => null),
       ]);
-      setDoc(docData);
+      setDoc({
+        ...docData,
+        status: normalizeDocumentStatus(docData.status),
+      });
       setLatitudeInput(docData.latitude == null ? "" : String(docData.latitude));
       setLongitudeInput(docData.longitude == null ? "" : String(docData.longitude));
       setRisk(riskData);
@@ -329,7 +351,7 @@ export default function DocumentDetailPage() {
   useDocumentStatusSocket(docId, {
     onStatus: (event) => {
       setDoc((prev) =>
-        prev ? { ...prev, status: event.status.toUpperCase() as DocumentStatus } : prev,
+        prev ? { ...prev, status: normalizeDocumentStatus(event.status) } : prev,
       );
       void fetchData();
     },
@@ -406,7 +428,7 @@ export default function DocumentDetailPage() {
     );
   }
 
-  const canVerify = doc.status === "ANALYZED" || doc.status === "FLAGGED";
+  const canVerify = doc.status === "analyzed" || doc.status === "flagged";
 
   return (
     <main className="mx-auto max-w-4xl space-y-6 px-4 py-8 sm:px-6">

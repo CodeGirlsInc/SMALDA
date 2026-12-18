@@ -1,17 +1,24 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import { useTranslations } from "next-intl";
 import { SearchX } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
 import { StatusBadge } from "@/components/documents/StatusBadge";
 import { request, requestBlobWithFilename } from "@/lib/api-client";
 import { apiUrl } from "@/lib/api-config";
+import {
+  DOCUMENT_STATUS_LABELS,
+  DOCUMENT_STATUS_VALUES,
+  normalizeDocumentStatus,
+  type DocumentStatus,
+} from "@/lib/schemas/document";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────────────────────────────────────
 
-type DocumentStatus = "PENDING" | "VERIFIED" | "REJECTED" | "ALL";
+type StatusFilter = DocumentStatus | "all";
 
 interface Document {
   id: string;
@@ -131,7 +138,7 @@ function PortfolioExport({
 }: {
   dateFrom: string;
   dateTo: string;
-  status: DocumentStatus;
+  status: StatusFilter;
 }) {
   const [excelState, setExcelState] = useState<DownloadState>("idle");
   const [pdfState, setPdfState] = useState<DownloadState>("idle");
@@ -147,7 +154,7 @@ function PortfolioExport({
     const params = new URLSearchParams();
     if (dateFrom) params.set("dateFrom", dateFrom);
     if (dateTo) params.set("dateTo", dateTo);
-    if (status !== "ALL") params.set("status", status);
+    if (status !== "all") params.set("status", status);
     return params.toString();
   }
 
@@ -333,7 +340,7 @@ function DocumentsTable({
 }: {
   dateFrom: string;
   dateTo: string;
-  status: DocumentStatus;
+  status: StatusFilter;
 }) {
   const [docs, setDocs] = useState<Document[]>([]);
   const [loading, setLoading] = useState(true);
@@ -346,13 +353,19 @@ function DocumentsTable({
       const params = new URLSearchParams();
       if (dateFrom) params.set("dateFrom", dateFrom);
       if (dateTo) params.set("dateTo", dateTo);
-      if (status !== "ALL") params.set("status", status);
+      if (status !== "all") params.set("status", status);
       const qs = params.toString();
 
       const data = await request<Document[] | { documents: Document[] }>(
         apiUrl(`/documents${qs ? `?${qs}` : ""}`),
       );
-      setDocs(Array.isArray(data) ? data : data.documents ?? []);
+      const receivedDocuments = Array.isArray(data) ? data : data.documents ?? [];
+      setDocs(
+        receivedDocuments.map((document) => ({
+          ...document,
+          status: normalizeDocumentStatus(document.status),
+        })),
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load documents");
     } finally {
@@ -437,11 +450,12 @@ function FilterBar({
 }: {
   dateFrom: string;
   dateTo: string;
-  status: DocumentStatus;
+  status: StatusFilter;
   onDateFromChange: (v: string) => void;
   onDateToChange: (v: string) => void;
-  onStatusChange: (v: DocumentStatus) => void;
+  onStatusChange: (v: StatusFilter) => void;
 }) {
+  const t = useTranslations("documents.status");
   return (
     <div className="flex flex-wrap items-end gap-4">
       <div>
@@ -486,13 +500,15 @@ function FilterBar({
         <select
           id="statusFilter"
           value={status}
-          onChange={(e) => onStatusChange(e.target.value as DocumentStatus)}
+          onChange={(e) => onStatusChange(e.target.value as StatusFilter)}
           className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
         >
-          <option value="ALL">All statuses</option>
-          <option value="VERIFIED">Verified</option>
-          <option value="PENDING">Pending</option>
-          <option value="REJECTED">Rejected</option>
+          <option value="all">All statuses</option>
+          {DOCUMENT_STATUS_VALUES.map((documentStatus) => (
+            <option key={documentStatus} value={documentStatus}>
+              {t(DOCUMENT_STATUS_LABELS[documentStatus])}
+            </option>
+          ))}
         </select>
       </div>
     </div>
@@ -506,7 +522,7 @@ function FilterBar({
 export default function ReportsPage() {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
-  const [status, setStatus] = useState<DocumentStatus>("ALL");
+  const [status, setStatus] = useState<StatusFilter>("all");
 
   return (
     <main className="mx-auto max-w-5xl space-y-8 px-4 py-8 sm:px-6">

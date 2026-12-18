@@ -9,11 +9,10 @@ import {
   readSessionState,
   type SessionStateResult,
 } from "../session-state-preserver";
+import { setAccessToken } from "../session";
 
 const values: Record<string, string> = {};
-const accessTokens: Record<string, string> = {};
 let blockGet = false;
-let blockLocalGet = false;
 let blockSetKey: string | null = null;
 let blockRemove = false;
 
@@ -36,19 +35,6 @@ const sessionStorage = {
   key: jest.fn((index: number) => Object.keys(values)[index] ?? null),
 };
 
-const localStorage = {
-  getItem: jest.fn((key: string) => {
-    if (blockLocalGet) throw new DOMException("blocked", "SecurityError");
-    return accessTokens[key] ?? null;
-  }),
-  setItem: jest.fn((key: string, value: string) => {
-    accessTokens[key] = value;
-  }),
-  removeItem: jest.fn((key: string) => {
-    delete accessTokens[key];
-  }),
-};
-
 function makeToken(subject: string, nonce = ""): string {
   const payload = btoa(JSON.stringify({ sub: subject, iat: nonce }))
     .replace(/\+/g, "-")
@@ -64,27 +50,18 @@ function unwrap<T>(result: SessionStateResult<T>): T {
 
 beforeEach(() => {
   Object.keys(values).forEach((key) => delete values[key]);
-  Object.keys(accessTokens).forEach((key) => delete accessTokens[key]);
-  accessTokens["auth-token"] = makeToken("user-a", "old");
+  setAccessToken(makeToken("user-a", "old"));
   blockGet = false;
-  blockLocalGet = false;
   blockSetKey = null;
   blockRemove = false;
   Object.defineProperty(window, "sessionStorage", {
     configurable: true,
     value: sessionStorage,
   });
-  Object.defineProperty(window, "localStorage", {
-    configurable: true,
-    value: localStorage,
-  });
   sessionStorage.getItem.mockClear();
   sessionStorage.setItem.mockClear();
   sessionStorage.removeItem.mockClear();
   sessionStorage.key.mockClear();
-  localStorage.getItem.mockClear();
-  localStorage.setItem.mockClear();
-  localStorage.removeItem.mockClear();
 });
 
 describe("transactional session state", () => {
@@ -125,7 +102,7 @@ describe("transactional session state", () => {
       preserveSessionState("upload-form", { title: "Land deed" }),
     );
     const newToken = makeToken("user-a", "new");
-    accessTokens["auth-token"] = newToken;
+    setAccessToken(newToken);
 
     expect(readSessionState("upload-form")).toEqual({
       ok: false,
@@ -143,24 +120,24 @@ describe("transactional session state", () => {
   });
 
   it("rejects a resume committed by a different JWT subject", () => {
-    accessTokens["auth-token"] = makeToken("user-a");
+    setAccessToken(makeToken("user-a"));
     const resumeId = unwrap(
       preserveSessionState("upload-form", { title: "Land deed" }),
     );
 
-    accessTokens["auth-token"] = makeToken("user-b");
+    setAccessToken(makeToken("user-b"));
     expect(commitSessionResume(resumeId, makeToken("user-b"))).toEqual({
       ok: false,
       error: { code: "session-mismatch", key: "upload-form" },
     });
-    accessTokens["auth-token"] = makeToken("user-a");
+    setAccessToken(makeToken("user-a"));
     expect(unwrap(commitSessionResume(resumeId, makeToken("user-a")))).toBe(1);
     expect(values["smalda-session-state:upload-form"]).toBeUndefined();
     expect(values["smalda-session-state:__pending__"]).toBeUndefined();
   });
 
   it("does not preserve state for an unverifiable token", () => {
-    accessTokens["auth-token"] = "opaque-old-token";
+    setAccessToken("opaque-old-token");
 
     expect(
       preserveSessionState("upload-form", { title: "Land deed" }),
@@ -174,7 +151,7 @@ describe("transactional session state", () => {
     const resumeId = unwrap(
       preserveSessionState("upload-form", { title: "Land deed" }),
     );
-    accessTokens["auth-token"] = "opaque-new-token";
+    setAccessToken("opaque-new-token");
 
     expect(commitSessionResume(resumeId, "opaque-new-token")).toEqual({
       ok: false,
@@ -190,13 +167,6 @@ describe("transactional session state", () => {
       error: { code: "storage", key: "smalda-session-state:upload-form" },
     });
     blockGet = false;
-
-    blockLocalGet = true;
-    expect(readSessionState("upload-form")).toEqual({
-      ok: false,
-      error: { code: "storage", key: "auth-token" },
-    });
-    blockLocalGet = false;
 
     blockRemove = true;
     expect(consumeSessionState("upload-form")).toEqual({
@@ -214,7 +184,7 @@ describe("transactional session state", () => {
       preserveSessionState("upload-form", { title: "Land deed" }),
     );
     const newToken = makeToken("user-a", "new");
-    accessTokens["auth-token"] = newToken;
+    setAccessToken(newToken);
     blockRemove = true;
 
     expect(consumeSessionResume(resumeId, newToken)).toEqual({

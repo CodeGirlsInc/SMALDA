@@ -160,7 +160,10 @@ export class AuthController {
   @Get('sessions')
   @UseGuards(JwtAuthGuard)
   listSessions(@Req() request: Request & { user?: User }) {
-    return this.authService.listSessions(request.user!.id);
+    return this.authService.listSessions(
+      request.user!.id,
+      getCookieValue(request.headers.cookie, REFRESH_COOKIE_NAME),
+    );
   }
 
   @Delete('sessions/:id')

@@ -3,7 +3,8 @@
  * (ParcelSidebar). Lives here so future consumers import this instead of
  * duplicating the shape inline.
  */
-export type DocumentStatus = "VERIFIED" | "PENDING" | "FLAGGED" | "REJECTED";
+import type { DocumentStatus } from "@/lib/schemas/document";
+export type { DocumentStatus } from "@/lib/schemas/document";
 
 export interface ParcelDocument {
   id: string;

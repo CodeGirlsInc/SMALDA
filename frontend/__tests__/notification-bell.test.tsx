@@ -25,6 +25,12 @@ jest.mock("@/i18n/navigation", () => ({
 }));
 
 class MockWebSocket {
+  static instances: MockWebSocket[] = [];
+
+  constructor() {
+    MockWebSocket.instances.push(this);
+  }
+
   onmessage: ((event: MessageEvent) => void) | null = null;
   onerror: (() => void) | null = null;
   close = jest.fn();
@@ -77,6 +83,7 @@ describe("NotificationBell", () => {
     process.env.NEXT_PUBLIC_NOTIFICATIONS_ENABLED = "true";
     mockRequest.mockReset();
     mockRouterPush.mockReset();
+    MockWebSocket.instances = [];
     Object.defineProperty(globalThis, "WebSocket", {
       value: MockWebSocket,
       configurable: true,
@@ -102,6 +109,13 @@ describe("NotificationBell", () => {
       screen.getByRole("button", { name: "Notifications" }),
     ).toBeInTheDocument();
     expect(mockRequest).not.toHaveBeenCalled();
+  });
+
+  it("does not open a raw WebSocket connection", async () => {
+    renderBell();
+
+    await waitFor(() => expect(mockRequest).toHaveBeenCalled());
+    expect(MockWebSocket.instances).toHaveLength(0);
   });
 
   it("keeps notifications unread when mark-all-read fails", async () => {

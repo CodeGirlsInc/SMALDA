@@ -7,10 +7,14 @@ import { useForm } from "react-hook-form";
 import { ApiError, apiRequest } from "@/lib/api-client";
 import { storeSession, type LoginResponse } from "@/lib/auth-session";
 import {
-  PASSWORD_REQUIREMENTS,
   registerSchema,
   type RegisterFormValues,
 } from "@/app/schemas/register.schema";
+import {
+  getFailedPasswordRequirements,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_REQUIREMENTS,
+} from "@/lib/schemas/auth";
 import { Link, useRouter } from "@/i18n/navigation";
 import {
   Button,
@@ -69,8 +73,10 @@ function hasSequentialRun(password: string): boolean {
 }
 
 export function getPasswordStrength(password: string): PasswordStrength {
+  const failedRequirements = getFailedPasswordRequirements(password);
   const policyScore = PASSWORD_REQUIREMENTS.reduce(
-    (total, requirement) => total + (requirement.met(password) ? 1 : 0),
+    (total, requirement) =>
+      total + (failedRequirements.has(requirement.message) ? 0 : 1),
     0,
   );
   const meetsRequirements = policyScore === PASSWORD_REQUIREMENTS.length;
@@ -145,6 +151,7 @@ export default function RegisterForm() {
 
   const password = watch("password") ?? "";
   const strength = getPasswordStrength(password);
+  const failedPasswordRequirements = getFailedPasswordRequirements(password);
   const fullNameMessage = errors.fullName?.message;
   const emailMessage = errors.email?.message;
   const passwordMessage = errors.password?.message;
@@ -313,7 +320,9 @@ export default function RegisterForm() {
                   aria-label={t("requirementsLabel")}
                 >
                   {PASSWORD_REQUIREMENTS.map((requirement) => {
-                    const met = requirement.met(password);
+                    const met = !failedPasswordRequirements.has(
+                      requirement.message,
+                    );
                     return (
                       <li
                         key={requirement.id}
@@ -322,7 +331,11 @@ export default function RegisterForm() {
                         <span className="font-medium">
                           {met ? t("requirementMet") : t("requirementNeeded")}:
                         </span>{" "}
-                        {t(`requirements.${requirement.id}`)}
+                        {requirement.id === "length"
+                          ? t("requirements.length", {
+                              count: PASSWORD_MIN_LENGTH,
+                            })
+                          : t(`requirements.${requirement.id}`)}
                       </li>
                     );
                   })}

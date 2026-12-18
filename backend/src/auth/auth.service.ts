@@ -226,11 +226,35 @@ export class AuthService {
     );
   }
 
-  listSessions(userId: string): Promise<RefreshSession[]> {
-    return this.sessionsRepository.find({
+  /** Active sessions; `current` marks the one the refresh token belongs to. */
+  async listSessions(
+    userId: string,
+    refreshToken?: string,
+  ): Promise<(RefreshSession & { current: boolean })[]> {
+    const sessions = await this.sessionsRepository.find({
       where: { userId, revokedAt: IsNull() },
       order: { createdAt: 'DESC' },
     });
+    const currentId = await this.getSessionId(refreshToken);
+    return sessions.map((session) => ({
+      ...session,
+      current: session.id === currentId,
+    }));
+  }
+
+  private async getSessionId(
+    refreshToken?: string,
+  ): Promise<string | undefined> {
+    if (!refreshToken) return undefined;
+    try {
+      const payload = await this.jwtService.verifyAsync<JwtPayload>(
+        refreshToken,
+        { secret: this.getRefreshSecret() },
+      );
+      return payload.sid;
+    } catch {
+      return undefined;
+    }
   }
 
   async revokeSession(

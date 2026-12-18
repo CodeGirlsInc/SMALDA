@@ -6,9 +6,11 @@ import { useSearchParams } from "next/navigation";
 import { Link, useRouter } from "@/i18n/navigation";
 import { ApiError, request } from "@/lib/api-client";
 import {
+  getFailedPasswordRequirements,
+  passwordPolicy,
+  PASSWORD_MIN_LENGTH,
   PASSWORD_REQUIREMENTS,
-  passwordSchema,
-} from "@/app/schemas/register.schema";
+} from "@/lib/schemas/auth";
 
 function InvalidTokenNotice({
   title,
@@ -44,6 +46,7 @@ function ResetPasswordForm() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const failedRequirements = getFailedPasswordRequirements(password);
   const [tokenInvalid, setTokenInvalid] = useState(false);
 
   if (!token) {
@@ -72,7 +75,7 @@ function ResetPasswordForm() {
       setError(t("errorRequired"));
       return;
     }
-    const passwordResult = passwordSchema.safeParse(password);
+    const passwordResult = passwordPolicy.safeParse(password);
     if (!passwordResult.success) {
       const [issue] = passwordResult.error.issues;
       setError(issue ? tRoot(issue.message) : t("errorGeneric"));
@@ -136,7 +139,7 @@ function ResetPasswordForm() {
               aria-label={tRoot("auth.register.requirementsLabel")}
             >
               {PASSWORD_REQUIREMENTS.map((requirement) => {
-                const met = requirement.met(password);
+                const met = !failedRequirements.has(requirement.message);
                 return (
                   <li
                     key={requirement.id}
@@ -148,7 +151,9 @@ function ResetPasswordForm() {
                         : tRoot("auth.register.requirementNeeded")}
                       :
                     </span>{" "}
-                    {tRoot(`auth.register.requirements.${requirement.id}`)}
+                    {tRoot(`auth.register.requirements.${requirement.id}`, {
+                      count: PASSWORD_MIN_LENGTH,
+                    })}
                   </li>
                 );
               })}

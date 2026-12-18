@@ -2,7 +2,6 @@
 
 import React, { useState, useRef } from "react";
 import { useRouter } from "@/i18n/navigation";
-import { getAccessToken } from "@/lib/session";
 import {
   UploadAbortedError,
   uploadWithProgress,
@@ -152,7 +151,7 @@ export default function DocumentUploadPage() {
       const upload = uploadWithProgress<{ id?: string; documentId?: string }>(
         apiUrl("/documents/upload"),
         formData,
-        { token: getAccessToken(), onProgress: setProgress },
+        { onProgress: setProgress },
       );
       uploadRef.current = upload;
       const data = await upload.promise;

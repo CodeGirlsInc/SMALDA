@@ -5,51 +5,19 @@ import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
 import { ApiError, clearSession, request } from "@/lib/api-client";
 import { apiUrl } from "@/lib/api-config";
-import { passwordSchema } from "@/app/schemas/register.schema";
+import { passwordPolicy } from "@/lib/schemas/auth";
 
 // ─────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────
-interface AuthSession {
+interface Session {
   id: string;
   userAgent: string | null;
   ipAddress: string | null;
   createdAt: string;
   lastUsedAt: string | null;
-}
-
-interface Session extends AuthSession {
+  /** Set by the backend from the httpOnly refresh cookie. */
   current: boolean;
-}
-
-function getCurrentSessionId(): string | null {
-  if (typeof window === "undefined") return null;
-  let token: string | null;
-  try {
-    token = window.localStorage.getItem("refresh-token");
-  } catch {
-    return null;
-  }
-  if (!token) return null;
-
-  const parts = token.split(".");
-  if (parts.length !== 3) return null;
-  try {
-    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
-    const payload = JSON.parse(atob(padded)) as { sid?: unknown };
-    return typeof payload.sid === "string" ? payload.sid : null;
-  } catch {
-    return null;
-  }
-}
-
-function toSessions(data: AuthSession[]): Session[] {
-  const currentId = getCurrentSessionId();
-  return data.map((session) => ({
-    ...session,
-    current: session.id === currentId,
-  }));
 }
 
 function formatSessionTime(value: string | null): string {
@@ -106,7 +74,7 @@ function ChangePasswordForm() {
       setError("New passwords do not match.");
       return;
     }
-    const parsed = passwordSchema.safeParse(form.next);
+    const parsed = passwordPolicy.safeParse(form.next);
     if (!parsed.success) {
       setError(
         t(parsed.error.issues[0]?.message ?? "errors.password.minLength"),
@@ -357,8 +325,8 @@ function ActiveSessionsList() {
     let active = true;
     async function loadSessions() {
       try {
-        const data = await request<AuthSession[]>(apiUrl("/auth/sessions"));
-        if (active) setSessions(toSessions(data));
+        const data = await request<Session[]>(apiUrl("/auth/sessions"));
+        if (active) setSessions(data);
       } catch {
         if (active) setError("Could not load active sessions.");
       } finally {
@@ -378,8 +346,8 @@ function ActiveSessionsList() {
       await request(apiUrl(`/auth/sessions/${encodeURIComponent(id)}`), {
         method: "DELETE",
       });
-      const data = await request<AuthSession[]>(apiUrl("/auth/sessions"));
-      setSessions(toSessions(data));
+      const data = await request<Session[]>(apiUrl("/auth/sessions"));
+      setSessions(data);
     } catch {
       setError("Could not revoke this session. Please try again.");
     } finally {

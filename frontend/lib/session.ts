@@ -16,6 +16,7 @@ export const AUTH_COOKIE_MODE = true;
 const LOGOUT_TIMEOUT_MS = 2000;
 
 let pendingRevocation: Promise<void> | null = null;
+let accessToken: string | null = null;
 
 export { invalidateRefresh };
 
@@ -27,6 +28,8 @@ export function clearLegacyLocalStorageTokens(
   storage: Pick<Storage, "removeItem">,
 ): void {
   for (const key of [
+    ACCESS_TOKEN_KEY,
+    REFRESH_TOKEN_KEY,
     LEGACY_REFRESH_TOKEN_KEY,
     "access_token",
     "refresh_token",
@@ -37,53 +40,12 @@ export function clearLegacyLocalStorageTokens(
 }
 
 export function getAccessToken(): string | null {
-  if (typeof window === "undefined") return null;
-  try {
-    return window.localStorage.getItem(ACCESS_TOKEN_KEY);
-  } catch {
-    return null;
-  }
-}
-
-export function getRefreshToken(): string | null {
-  if (typeof window === "undefined") return null;
-  try {
-    return (
-      window.localStorage.getItem(REFRESH_TOKEN_KEY) ??
-      window.localStorage.getItem(LEGACY_REFRESH_TOKEN_KEY)
-    );
-  } catch {
-    return null;
-  }
+  return typeof window === "undefined" ? null : accessToken;
 }
 
 export function setAccessToken(token: string): void {
   if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(ACCESS_TOKEN_KEY, token);
-  } catch {
-    return;
-  }
-}
-
-export function setRefreshToken(token: string): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(REFRESH_TOKEN_KEY, token);
-    window.localStorage.removeItem(LEGACY_REFRESH_TOKEN_KEY);
-  } catch {
-    return;
-  }
-}
-
-export function clearRefreshToken(): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.removeItem(REFRESH_TOKEN_KEY);
-    window.localStorage.removeItem(LEGACY_REFRESH_TOKEN_KEY);
-  } catch {
-    return;
-  }
+  accessToken = token || null;
 }
 
 export function hasStoredSession(): boolean {
@@ -111,9 +73,9 @@ export function clearLocalSession(
   }
 
   let result: SessionStateResult<void> = { ok: true, value: undefined };
+  accessToken = null;
   try {
-    window.localStorage.removeItem(ACCESS_TOKEN_KEY);
-    clearRefreshToken();
+    clearLegacyLocalStorageTokens(window.localStorage);
     if (notify) {
       window.localStorage.setItem(LOGOUT_EVENT_KEY, Date.now().toString());
     }
@@ -128,24 +90,15 @@ export function clearLocalSession(
   return result;
 }
 
-async function revokeBackendSession(
-  token: string | null,
-  refreshToken: string | null,
-): Promise<void> {
+async function revokeBackendSession(): Promise<void> {
   if (typeof window === "undefined") return;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), LOGOUT_TIMEOUT_MS);
   try {
-    const headers: HeadersInit = {};
-    if (token) headers.Authorization = `Bearer ${token}`;
-    if (refreshToken) headers["Content-Type"] = "application/json";
-
     await fetch(apiUrl("/auth/logout"), {
       method: "POST",
       credentials: "include",
-      headers,
-      ...(refreshToken ? { body: JSON.stringify({ refreshToken }) } : {}),
       signal: controller.signal,
     });
   } catch {
@@ -170,10 +123,7 @@ export function clearSession(
   }
 
   if (options.revoke !== false) {
-    const revocation = revokeBackendSession(
-      getAccessToken(),
-      getRefreshToken(),
-    );
+    const revocation = revokeBackendSession();
     pendingRevocation = revocation;
     void revocation;
   }
@@ -229,6 +179,15 @@ export function getTokenExpiryMs(token: string): number | null {
 
 export function initCrossTabLogoutSync(): () => void {
   if (typeof window === "undefined") return () => {};
+
+  try {
+    clearLegacyLocalStorageTokens(window.localStorage);
+  } catch (error) {
+    console.error(
+      "Could not remove legacy auth tokens from localStorage.",
+      error,
+    );
+  }
 
   function handler(event: StorageEvent) {
     if (event.key === LOGOUT_EVENT_KEY && event.newValue) {
