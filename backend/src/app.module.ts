@@ -1,7 +1,6 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { WinstonModule } from 'nest-winston';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { ScheduleModule } from '@nestjs/schedule';
 import { APP_GUARD } from '@nestjs/core';
@@ -11,7 +10,7 @@ import { AppService } from './app.service';
 import { AccessLogsModule } from './access-logs/access-logs.module';
 import { ActivityTrackerModule } from './activity-tracker/activity-tracker.module';
 import { AuthModule } from './auth/auth.module';
-import { buildWinstonOptions } from './common/logger.config';
+import { buildWinstonModule } from './common/logger.config';
 import { LoggerMiddleware } from './common/middleware/logger.middleware';
 import { CorrelationIdMiddleware } from './common/correlation/correlation-id.middleware';
 import { DocumentsModule } from './documents/documents.module';
@@ -25,6 +24,7 @@ import { DisputeModule } from './dispute/dispute.module';
 import { ExternalValidationModule } from './external-validation/external-validation.module';
 import { HealthModule } from './health/health.module';
 import { ConfigValidationSchema } from './config/config.validation';
+import { throttlerOptions, typeOrmConnection } from './config/env-extras.util';
 
 import { MetricsModule } from './metrics/metrics.module';
 import { QueueObservabilityModule } from './queue/queue-observability.module';
@@ -42,7 +42,7 @@ import { NotificationsModule } from './notifications/notifications.module';
     TypeOrmModule.forRootAsync({
       useFactory: (configService: ConfigService) => ({
         type: 'postgres',
-        url: configService.get('DATABASE_URL'),
+        ...typeOrmConnection((key) => configService.get<string>(key)),
         entities: [__dirname + '/**/*.entity{.ts,.js}'],
         synchronize: configService.get('NODE_ENV') !== 'production',
         migrations: [__dirname + '/migrations/*{.ts,.js}'],
@@ -53,13 +53,16 @@ import { NotificationsModule } from './notifications/notifications.module';
       inject: [ConfigService],
     }),
     ThrottlerModule.forRootAsync({
-      useFactory: (configService: ConfigService) => ({
-        ttl: configService.get<number>('THROTTLE_TTL', 60000),
-        limit: configService.get<number>('THROTTLE_LIMIT', 100),
-      }),
+      // THROTTLE_TTL is in seconds; throttlerOptions() converts it to the
+      // milliseconds @nestjs/throttler v6 expects.
+      useFactory: (configService: ConfigService) =>
+        throttlerOptions(
+          configService.get<number>('THROTTLE_TTL'),
+          configService.get<number>('THROTTLE_LIMIT'),
+        ),
       inject: [ConfigService],
     }),
-    WinstonModule.forRoot(buildWinstonOptions),
+    buildWinstonModule(),
     AuthModule,
     UsersModule,
     DocumentsModule,

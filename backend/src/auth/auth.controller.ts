@@ -16,7 +16,6 @@
   ForbiddenException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { AuthGuard } from '@nestjs/passport';
 import { Request, Response } from 'express';
 import { Profile as GoogleProfile } from 'passport-google-oauth20';
 import { Profile as GithubProfile } from 'passport-github2';
@@ -38,6 +37,7 @@ import {
   isAllowedFrontendOrigin,
 } from '../common/cors.config';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { OAuthProviderGuard } from './guards/oauth-provider.guard';
 import {
   ACCESS_COOKIE_NAME,
   AuthTokens,
@@ -62,14 +62,14 @@ export class AuthController {
     @Body() dto: RegisterAuthDto,
     @Res({ passthrough: true }) response?: Response,
     @Req() request?: Request,
+    @Query('token_delivery') tokenDelivery?: string,
   ) {
     this.assertTrustedBrowserRequest(request);
     const tokens = await this.authService.register(
       dto,
       this.getSessionContext(request),
     );
-    setAuthCookies(response, tokens, this.configService);
-    return tokens;
+    return this.deliverTokens(tokens, response, tokenDelivery);
   }
 
   @Post('login')
@@ -78,6 +78,7 @@ export class AuthController {
     @Body() dto: LoginAuthDto,
     @Res({ passthrough: true }) response?: Response,
     @Req() request?: Request,
+    @Query('token_delivery') tokenDelivery?: string,
   ) {
     this.assertTrustedBrowserRequest(request);
     const result = await this.authService.login(
@@ -85,10 +86,9 @@ export class AuthController {
       this.getSessionContext(request),
     );
 
-    if ('access_token' in result) {
-      setAuthCookies(response, result, this.configService);
-    }
-    return result;
+    // A two-factor challenge carries no tokens and must reach the client.
+    if (!('access_token' in result)) return result;
+    return this.deliverTokens(result, response, tokenDelivery);
   }
 
   @Post('refresh')
@@ -96,6 +96,7 @@ export class AuthController {
     @Body() dto: RefreshAuthDto,
     @Req() request: Request,
     @Res({ passthrough: true }) response?: Response,
+    @Query('token_delivery') tokenDelivery?: string,
   ) {
     this.assertTrustedBrowserRequest(request);
     const cookieRefreshToken = getCookieValue(
@@ -108,8 +109,7 @@ export class AuthController {
       },
       this.getSessionContext(request),
     );
-    setAuthCookies(response, tokens, this.configService);
-    return tokens;
+    return this.deliverTokens(tokens, response, tokenDelivery);
   }
 
   @Post('logout')
@@ -221,6 +221,7 @@ export class AuthController {
     @Body() dto: TwoFactorChallengeDto,
     @Req() request: Request,
     @Res({ passthrough: true }) response?: Response,
+    @Query('token_delivery') tokenDelivery?: string,
   ) {
     this.assertTrustedBrowserRequest(request);
     const tokens = await this.authService.completeTwoFactorLogin(
@@ -228,8 +229,7 @@ export class AuthController {
       dto.code,
       this.getSessionContext(request),
     );
-    setAuthCookies(response, tokens, this.configService);
-    return tokens;
+    return this.deliverTokens(tokens, response, tokenDelivery);
   }
 
   @Post('2fa/disable')
@@ -246,13 +246,13 @@ export class AuthController {
   }
 
   @Get('google')
-  @UseGuards(AuthGuard('google'))
+  @UseGuards(OAuthProviderGuard('google'))
   googleAuth() {
     return;
   }
 
   @Get('google/callback')
-  @UseGuards(AuthGuard('google'))
+  @UseGuards(OAuthProviderGuard('google'))
   async googleAuthRedirect(
     @Req() req: Request & { user?: GoogleProfile },
     @Res() res: Response,
@@ -281,13 +281,13 @@ export class AuthController {
   }
 
   @Get('github')
-  @UseGuards(AuthGuard('github'))
+  @UseGuards(OAuthProviderGuard('github'))
   githubAuth() {
     return;
   }
 
   @Get('github/callback')
-  @UseGuards(AuthGuard('github'))
+  @UseGuards(OAuthProviderGuard('github'))
   async githubAuthRedirect(
     @Req() req: Request & { user?: GithubProfile },
     @Res() res: Response,
@@ -313,6 +313,20 @@ export class AuthController {
     );
 
     return this.redirectWithCookies(tokens, res);
+  }
+
+  /**
+   * Sets the httpOnly auth cookies. `?token_delivery=cookie` keeps the raw
+   * tokens out of the response body (#1749). It is opt-in because the web
+   * client still reads the tokens from the body.
+   */
+  private deliverTokens(
+    tokens: AuthTokens,
+    response: Response | undefined,
+    tokenDelivery?: string,
+  ): AuthTokens | { authenticated: true } {
+    setAuthCookies(response, tokens, this.configService);
+    return tokenDelivery === 'cookie' ? { authenticated: true } : tokens;
   }
 
   private redirectWithCookies(tokens: AuthTokens, res: Response) {

@@ -10,7 +10,7 @@ import { AccessLogsService } from './access-logs.service';
 import { FilterAccessLogsDto } from './dto/filter-access-logs.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
-import { Roles } from '../auth/guards/roles.decorator';
+import { Roles } from '../auth/decorators/roles.decorator';
 import { UserRole } from '../users/entities/user.entity';
 
 @Controller('admin/access-logs')

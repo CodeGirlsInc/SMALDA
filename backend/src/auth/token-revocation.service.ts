@@ -7,6 +7,7 @@ import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 
 const KEY_PREFIX = 'revoked:token:';
+const USER_KEY_PREFIX = 'revoked:user:';
 
 /**
  * Revocations live in Redis so they survive restarts and are shared between
@@ -39,6 +40,36 @@ export class TokenRevocationService implements OnModuleDestroy {
     const client = await this.getClient();
     try {
       return (await client.exists(`${KEY_PREFIX}${jti}`)) === 1;
+    } catch {
+      throw new ServiceUnavailableException(
+        'Token revocation store is unavailable',
+      );
+    }
+  }
+
+  /** Rejects the user's tokens issued before now; keep for a token lifetime. */
+  async revokeUser(userId: string, ttlSeconds: number): Promise<void> {
+    const client = await this.getClient();
+    const now = Math.floor(Date.now() / 1000);
+    try {
+      await client.set(
+        `${USER_KEY_PREFIX}${userId}`,
+        String(now),
+        'EX',
+        Math.ceil(ttlSeconds),
+      );
+    } catch {
+      throw new ServiceUnavailableException(
+        'Token revocation store is unavailable',
+      );
+    }
+  }
+
+  async isUserRevoked(userId: string, issuedAt: number): Promise<boolean> {
+    const client = await this.getClient();
+    try {
+      const cutoff = await client.get(`${USER_KEY_PREFIX}${userId}`);
+      return cutoff !== null && issuedAt < Number(cutoff);
     } catch {
       throw new ServiceUnavailableException(
         'Token revocation store is unavailable',

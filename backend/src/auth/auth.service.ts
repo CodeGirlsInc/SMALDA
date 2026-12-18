@@ -1,6 +1,7 @@
 ﻿import {
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
   UnauthorizedException,
   BadRequestException,
@@ -22,8 +23,17 @@ import { RefreshSession } from './entities/refresh-session.entity';
 import { TwoFactorService } from './two-factor.service';
 import { TokenRevocationService } from './token-revocation.service';
 import { ActivityTrackerService } from '../activity-tracker/activity-tracker.service';
+import { MailService } from '../mail/mail.service';
+import { durationMilliseconds } from './auth-cookie';
 
 const RECENT_LOGIN_WINDOW_SECONDS = 15 * 60;
+
+type EmailTokenType = 'password_reset' | 'email_verification';
+
+const EMAIL_TOKEN_TTL_SECONDS: Record<EmailTokenType, number> = {
+  password_reset: 30 * 60,
+  email_verification: 24 * 60 * 60,
+};
 
 export interface SessionContext {
   userAgent?: string;
@@ -37,6 +47,8 @@ export interface TwoFactorRequired {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly usersService: UsersService,
     private readonly jwtService: JwtService,
@@ -46,6 +58,7 @@ export class AuthService {
     private readonly twoFactorService: TwoFactorService,
     private readonly tokenRevocationService: TokenRevocationService,
     private readonly activityTracker: ActivityTrackerService,
+    private readonly mailService: MailService,
   ) {}
 
   async register(dto: RegisterAuthDto, context?: SessionContext) {
@@ -63,6 +76,7 @@ export class AuthService {
       isVerified: false,
     });
 
+    this.sendInBackground(() => this.mailVerificationLink(user));
     return this.issueTokens(user, context);
   }
 
@@ -200,8 +214,16 @@ export class AuthService {
     }
   }
 
-  isTokenBlacklisted(jti?: string): Promise<boolean> {
-    return this.tokenRevocationService.isRevoked(jti);
+  async isTokenBlacklisted(
+    jti?: string,
+    subject?: { userId: string; issuedAt?: number },
+  ): Promise<boolean> {
+    if (await this.tokenRevocationService.isRevoked(jti)) return true;
+    if (!subject?.issuedAt) return false;
+    return this.tokenRevocationService.isUserRevoked(
+      subject.userId,
+      subject.issuedAt,
+    );
   }
 
   listSessions(userId: string): Promise<RefreshSession[]> {
@@ -254,6 +276,7 @@ export class AuthService {
       { userId },
       { revokedAt: new Date() },
     );
+    await this.invalidateUserAccessTokens(userId);
 
     return { message: 'Password changed. Please sign in again.' };
   }
@@ -439,30 +462,93 @@ export class AuthService {
   }
 
   async verifyEmail(token: string) {
-    const user = await this.usersService.findByEmail(Buffer.from(token, 'base64').toString('utf-8'));
-    if (!user) throw new NotFoundException('Invalid token');
-    user.isVerified = true;
-    await this.usersService.update(user.id, user);
+    const payload = await this.consumeEmailToken(token, 'email_verification');
+    await this.usersService.update(payload.sub, { isVerified: true });
   }
 
   async resendVerification(email: string) {
     const user = await this.usersService.findByEmail(email);
-    if (!user) return;
-    // Send verification email
+    if (!user || user.isVerified) return;
+    this.sendInBackground(() => this.mailVerificationLink(user));
   }
 
   async forgotPassword(email: string) {
     const user = await this.usersService.findByEmail(email);
     if (!user) return;
-    const token = Buffer.from(email).toString('base64');
-    // Send reset email with token
+    this.sendInBackground(async () => {
+      const token = await this.createEmailToken(user, 'password_reset');
+      await this.mailService.sendPasswordReset(user.email, token);
+    });
   }
 
   async resetPassword(token: string, password: string) {
-    const email = Buffer.from(token, 'base64').toString('utf-8');
-    const user = await this.usersService.findByEmail(email);
-    if (!user) throw new NotFoundException('Invalid token');
-    const hashed = await bcrypt.hash(password, 10);
-    await this.usersService.update(user.id, { passwordHash: hashed });
+    const payload = await this.consumeEmailToken(token, 'password_reset');
+    const passwordHash = await bcrypt.hash(password, 12);
+    await this.usersService.update(payload.sub, { passwordHash });
+    // Anyone already signed in with the old password must sign in again.
+    await this.sessionsRepository.update(
+      { userId: payload.sub },
+      { revokedAt: new Date() },
+    );
+    await this.invalidateUserAccessTokens(payload.sub);
+  }
+
+  private async mailVerificationLink(user: User): Promise<void> {
+    const token = await this.createEmailToken(user, 'email_verification');
+    await this.mailService.sendVerificationEmail(user.email, token);
+  }
+
+  /** Signed, expiring token for emailed links (#1738). */
+  private createEmailToken(user: User, typ: EmailTokenType): Promise<string> {
+    return this.jwtService.signAsync(
+      { sub: user.id, typ, jti: randomUUID() },
+      { expiresIn: EMAIL_TOKEN_TTL_SECONDS[typ] },
+    );
+  }
+
+  /** Verifies an emailed token and burns it so it only works once. */
+  private async consumeEmailToken(
+    token: string,
+    typ: EmailTokenType,
+  ): Promise<JwtPayload> {
+    let payload: JwtPayload;
+    try {
+      payload = await this.jwtService.verifyAsync<JwtPayload>(token);
+    } catch {
+      throw new BadRequestException('Invalid or expired token');
+    }
+    if (
+      payload.typ !== typ ||
+      !payload.jti ||
+      (await this.tokenRevocationService.isRevoked(payload.jti))
+    ) {
+      throw new BadRequestException('Invalid or expired token');
+    }
+    await this.revokePayload(payload);
+    return payload;
+  }
+
+  /** Rejects every access token issued to the user before now. */
+  private async invalidateUserAccessTokens(userId: string): Promise<void> {
+    const lifetimeSeconds =
+      durationMilliseconds(
+        this.configService.get<string>('JWT_EXPIRATION'),
+        60 * 60,
+      ) / 1000;
+    await this.tokenRevocationService.revokeUser(userId, lifetimeSeconds);
+  }
+
+  /**
+   * Mail must not fail or delay the request: waiting for it would also reveal,
+   * through response time, whether an email address is registered.
+   */
+  private sendInBackground(send: () => Promise<void>): void {
+    void (async () => {
+      try {
+        await send();
+      } catch (error) {
+        this.logger.error(`Could not send email: ${(error as Error).message}`);
+      }
+    })();
   }
 }

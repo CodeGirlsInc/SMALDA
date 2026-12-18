@@ -449,10 +449,10 @@ describe('DocumentsController', () => {
   // ───────────────────────────────────────────────────────────
 
   describe('verifyDocument — status transitions', () => {
-    it('should enqueue verification for a PENDING document', async () => {
+    it('should enqueue verification for an ANALYZED document', async () => {
       mockRepository.findOne.mockResolvedValueOnce({
         ...mockDocument,
-        status: DocumentStatus.PENDING,
+        status: DocumentStatus.ANALYZED,
       });
 
       const req = { user: { id: 'user-456' }, requestId: 'req-1' } as any;
@@ -469,6 +469,24 @@ describe('DocumentsController', () => {
       );
       expect(res.status).toHaveBeenCalledWith(202);
     });
+
+    it.each([DocumentStatus.PENDING, DocumentStatus.REVOKED])(
+      'should reject verification of a %s document',
+      async (status) => {
+        mockRepository.findOne.mockResolvedValueOnce({
+          ...mockDocument,
+          status,
+        });
+
+        await expect(
+          controller.verifyDocument(
+            'doc-123',
+            { user: { id: 'user-456' } } as any,
+            {} as any,
+          ),
+        ).rejects.toThrow(ConflictException);
+      },
+    );
 
     it('should enqueue verification for a FLAGGED document', async () => {
       mockRepository.findOne.mockResolvedValueOnce({

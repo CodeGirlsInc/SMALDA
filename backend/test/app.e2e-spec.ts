@@ -45,6 +45,8 @@ const mockQueueService = {
 };
 
 const mockMailService = {
+  sendVerificationEmail: jest.fn().mockResolvedValue(undefined),
+  sendPasswordReset: jest.fn().mockResolvedValue(undefined),
   sendWelcome: jest.fn().mockResolvedValue(undefined),
   sendVerificationComplete: jest.fn().mockResolvedValue(undefined),
   sendRiskAlert: jest.fn().mockResolvedValue(undefined),
@@ -241,6 +243,11 @@ describe('App (e2e)', () => {
       expect(Array.isArray(riskRes.body.flags)).toBe(true);
 
       // ── Verify (queue) ──────────────────────────────────────────────────
+      // The queue is mocked, so finish the analysis step by hand.
+      await dataSource.query(
+        `UPDATE "documents" SET "status" = 'analyzed' WHERE "id" = $1`,
+        [docId],
+      );
       const verifyRes = await request(app.getHttpServer())
         .post(`/api/v1/documents/${docId}/verify`)
         .set('Authorization', `Bearer ${token}`);
