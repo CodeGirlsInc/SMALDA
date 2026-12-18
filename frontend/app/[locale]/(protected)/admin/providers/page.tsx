@@ -282,24 +282,6 @@ export default function AdminProvidersPage() {
   const [checkErrors, setCheckErrors] = useState<Partial<Record<ProviderId, string | null>>>({});
   const [secondsToRefresh, setSecondsToRefresh] = useState(REFRESH_INTERVAL_SECONDS);
 
-  // ── Admin access check ──────────────────────────────────────────────────
-
-  useEffect(() => {
-    const token = localStorage.getItem("auth-token");
-    if (!token) {
-      router.replace("/login");
-      return;
-    }
-    try {
-      const payload = JSON.parse(atob(token.split(".")[1]));
-      if (payload?.role !== "admin") {
-        router.replace("/");
-      }
-    } catch {
-      router.replace("/login");
-    }
-  }, [router]);
-
   // ── Fetch stats ──────────────────────────────────────────────────────────
 
   const fetchStats = useCallback(async () => {

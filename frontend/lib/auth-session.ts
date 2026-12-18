@@ -1,17 +1,15 @@
 /**
  * Client-side session plumbing shared by the auth pages.
  *
- * FE-43's auth context is not in place yet, so the login page persists the
- * tokens it gets back from `POST /api/v1/auth/login` through here. When the
- * context lands it should take ownership of these functions and the pages
- * should read the session off the context instead of touching storage.
+ * The backend owns persistent auth through httpOnly cookies. The access token
+ * is kept in memory only for session-state handoff and expiry checks.
  */
 
 import {
-  ACCESS_TOKEN_KEY,
-  LEGACY_REFRESH_TOKEN_KEY,
-  REFRESH_TOKEN_KEY,
+  clearLegacyLocalStorageTokens,
+  getAccessToken,
   invalidateRefresh,
+  setAccessToken,
 } from "@/lib/session";
 import {
   clearAllSessionState,
@@ -45,15 +43,6 @@ function invalidSession(): SessionStateResult<void> {
   return { ok: false, error: { code: "unauthenticated" } };
 }
 
-function readLocalStorageItem(key: string): SessionStateResult<string | null> {
-  if (typeof window === "undefined") return unavailable<string | null>();
-  try {
-    return { ok: true, value: window.localStorage.getItem(key) };
-  } catch {
-    return { ok: false, error: { code: "storage" } };
-  }
-}
-
 export function saveTwoFactorToken(token: string): SessionStateResult<void> {
   if (typeof window === "undefined") return unavailable<void>();
   if (!token) return invalidSession();
@@ -84,21 +73,12 @@ export function clearTwoFactorToken(): SessionStateResult<void> {
   }
 }
 
-function restoreLocalStorageItem(key: string, value: string | null): void {
-  try {
-    if (value === null) window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, value);
-  } catch {
-    return;
-  }
-}
-
 /**
- * Persist login tokens. When `resumeId` is present (from the login page's
- * `?resume=` param, set when a 401 bounced the user here mid-flow), the
- * preserved form state for that resume group is restored transactionally;
- * otherwise any leftover preserved state is cleared. On any failure the
- * previous tokens are restored so a half-applied login never sticks.
+ * Accept login tokens in memory only. When `resumeId` is present (from the
+ * login page's `?resume=` param, set when a 401 bounced the user here
+ * mid-flow), the preserved form state for that resume group is restored
+ * transactionally; otherwise any leftover preserved state is cleared. On any
+ * failure the previous in-memory access token is restored.
  */
 export function storeSession(
   tokens: LoginResponse,
@@ -108,25 +88,12 @@ export function storeSession(
   if (!tokens?.access_token) return invalidSession();
 
   invalidateRefresh();
-  const previousAccess = readLocalStorageItem(ACCESS_TOKEN_KEY);
-  const previousRefresh = readLocalStorageItem(REFRESH_TOKEN_KEY);
-  const previousLegacyRefresh = readLocalStorageItem(LEGACY_REFRESH_TOKEN_KEY);
-  if (!previousAccess.ok) return previousAccess;
-  if (!previousRefresh.ok) return previousRefresh;
-  if (!previousLegacyRefresh.ok) return previousLegacyRefresh;
-
+  const previousAccess = getAccessToken();
+  setAccessToken(tokens.access_token);
   try {
-    window.localStorage.setItem(ACCESS_TOKEN_KEY, tokens.access_token);
-    if (tokens.refresh_token) {
-      window.localStorage.setItem(REFRESH_TOKEN_KEY, tokens.refresh_token);
-    } else {
-      window.localStorage.removeItem(REFRESH_TOKEN_KEY);
-    }
-    window.localStorage.removeItem(LEGACY_REFRESH_TOKEN_KEY);
+    clearLegacyLocalStorageTokens(window.localStorage);
   } catch {
-    restoreLocalStorageItem(ACCESS_TOKEN_KEY, previousAccess.value);
-    restoreLocalStorageItem(REFRESH_TOKEN_KEY, previousRefresh.value);
-    restoreLocalStorageItem(LEGACY_REFRESH_TOKEN_KEY, previousLegacyRefresh.value);
+    setAccessToken(previousAccess ?? "");
     return { ok: false, error: { code: "storage" } };
   }
 
@@ -134,9 +101,7 @@ export function storeSession(
     ? consumeSessionResume(resumeId, tokens.access_token)
     : clearAllSessionState();
   if (!stateResult.ok) {
-    restoreLocalStorageItem(ACCESS_TOKEN_KEY, previousAccess.value);
-    restoreLocalStorageItem(REFRESH_TOKEN_KEY, previousRefresh.value);
-    restoreLocalStorageItem(LEGACY_REFRESH_TOKEN_KEY, previousLegacyRefresh.value);
+    setAccessToken(previousAccess ?? "");
     return { ok: false, error: stateResult.error };
   }
   return { ok: true, value: undefined };

@@ -91,14 +91,11 @@ test.describe("Two-factor login", () => {
     await expect.poll(() => challenges).toEqual([
       { twoFactorToken: TWO_FACTOR_TOKEN, code: "123456" },
     ]);
-    await expect
-      .poll(() => readStorage(page, "auth-token", "local"))
-      .toBe(ACCESS_TOKEN);
-    expect(await readStorage(page, "refresh-token", "local")).toBe(
-      REFRESH_TOKEN,
-    );
-    expect(await readStorage(page, "pending-two-factor-token", "session")).toBeNull();
-    expect(page.url()).not.toContain(TWO_FACTOR_TOKEN);
     await expect(page).toHaveURL(/\/en\/forgot-password/);
+    expect(page.url()).not.toContain(TWO_FACTOR_TOKEN);
+    // The session lives in httpOnly cookies; nothing is written to storage.
+    expect(await readStorage(page, "auth-token", "local")).toBeNull();
+    expect(await readStorage(page, "auth-refresh-token", "local")).toBeNull();
+    expect(await readStorage(page, "pending-two-factor-token", "session")).toBeNull();
   });
 });

@@ -39,9 +39,6 @@ beforeEach(() => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     apiClient = require("../api-client");
   });
-  // Seed a valid refresh token so the refresh path can execute
-  store["refresh-token"] = "fake-refresh-token";
-  store["auth-token"] = "expired-access-token";
 });
 
 describe("Concurrent 401 → single refresh (Issue #1024)", () => {
@@ -55,24 +52,26 @@ describe("Concurrent 401 → single refresh (Issue #1024)", () => {
 
     let refreshCallCount = 0;
 
-    // Mock fetch: first call to any endpoint returns 401,
-    // the refresh call returns 200 with a new token,
-    // and retried calls return 200.
-    (global as any).fetch = jest.fn((url: string) => {
+    let requestCount = 0;
+    (global as any).fetch = jest.fn((url: string, options: RequestInit) => {
       if (url.includes("/api/v1/auth/refresh")) {
         refreshCallCount += 1;
+        expect(options.body).toBeUndefined();
+        expect(options.credentials).toBe("include");
         return Promise.resolve(
-          new Response(
-            JSON.stringify({ access_token: "new-access-token" }),
-            { status: 200, headers: { "Content-Type": "application/json" } },
-          ),
+          new Response(JSON.stringify({ access_token: "new-access-token" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
         );
       }
-      // Non-refresh endpoints: succeed on the second attempt (after refresh)
+      requestCount += 1;
       return Promise.resolve(
-        new Response(JSON.stringify({ ok: true }), { status: 200 }),
+        requestCount <= 10
+          ? new Response(null, { status: 401 })
+          : new Response(JSON.stringify({ ok: true }), { status: 200 }),
       );
-    }) as jest.Mock;
+    });
 
     // Fire 10 concurrent requests — each will get a 401, triggering the
     // refresh path. The refreshPromise singleton should deduplicate them.
@@ -120,7 +119,7 @@ describe("Concurrent 401 → single refresh (Issue #1024)", () => {
       // Expected — api-client throws after refresh failure
     }
 
-    // Should have cleared localStorage tokens
+    // No access or refresh token is persisted in localStorage.
     expect(store["auth-token"]).toBeUndefined();
     expect(store["refresh-token"]).toBeUndefined();
     // Should have redirected to login preserving the path

@@ -7,7 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { useRouter, usePathname } from "@/i18n/navigation";
 import { EmptyState } from "@/components/EmptyState";
 import { apiUrl } from "@/lib/api-config";
-import { getAccessToken } from "@/lib/session";
+import { ApiError, request, requestBlob } from "@/lib/api-client";
 import {
   DOCUMENT_STATUS_HINTS,
   DOCUMENT_STATUS_LABELS,
@@ -184,30 +184,18 @@ export default function AdminDocumentsPage() {
       if (f.dateTo) params.set("dateTo", f.dateTo);
 
       try {
-        const token = getAccessToken();
-
-        const res = await fetch(apiUrl("/admin/documents", params), {
-          credentials: "include",
-          headers: {
-            "Content-Type": "application/json",
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-        });
-
-        if (res.status === 403) {
+        const json = await request<PaginatedResponse>(
+          apiUrl("/admin/documents", params),
+        );
+        setDocuments(json.data);
+        setTotal(json.total);
+      } catch (err: unknown) {
+        if (err instanceof ApiError && err.status === 403) {
           // FE-44 admin guard — non-admins must not see the listing.
           setAccessDenied(true);
           return;
         }
-        if (!res.ok) {
-          throw new Error(`Request failed: ${res.status}`);
-        }
-
-        const json: PaginatedResponse = await res.json();
-        setDocuments(json.data);
-        setTotal(json.total);
-      } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : t("loadError"));
+        setError(t("loadError"));
       } finally {
         setLoading(false);
       }
@@ -232,15 +220,9 @@ export default function AdminDocumentsPage() {
 
   const handleDownload = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    const token = getAccessToken();
 
     try {
-      const res = await fetch(apiUrl(`/documents/${id}/export/pdf`), {
-        credentials: "include",
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      if (!res.ok) throw new Error("Download failed");
-      const blob = await res.blob();
+      const blob = await requestBlob(apiUrl(`/documents/${id}/export/pdf`));
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;

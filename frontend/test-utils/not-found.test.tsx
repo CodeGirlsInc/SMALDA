@@ -2,6 +2,7 @@ import React from "react";
 import { render, screen } from "@testing-library/react";
 import GlobalNotFound from "@/app/not-found";
 import LocaleNotFound from "@/app/[locale]/not-found";
+import { setAccessToken } from "@/lib/session";
 import DocumentNotFound from "@/app/[locale]/(protected)/documents/[id]/not-found";
 
 jest.mock("next-intl/server", () => ({
@@ -26,6 +27,7 @@ jest.mock("@/i18n/navigation", () => ({
 describe("not-found boundaries", () => {
   beforeEach(() => {
     localStorage.clear();
+    setAccessToken("");
   });
 
   it("renders the root boundary with default-locale copy", () => {
@@ -45,7 +47,7 @@ describe("not-found boundaries", () => {
   });
 
   it("uses the dashboard label when a stored session is present", async () => {
-    localStorage.setItem("auth-token", "test-token");
+    setAccessToken("test-token");
     const { container } = render(<GlobalNotFound />);
 
     expect(
@@ -65,7 +67,7 @@ describe("not-found boundaries", () => {
   });
 
   it("keeps the dashboard link on the active locale", async () => {
-    localStorage.setItem("auth-token", "test-token");
+    setAccessToken("test-token");
     render(await LocaleNotFound());
 
     expect(
