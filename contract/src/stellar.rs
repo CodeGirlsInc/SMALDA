@@ -293,8 +293,8 @@ impl StellarClient {
     }
 
     pub fn with_max_retries(mut self, max_retries: u32) -> Self {
-        let attempts = max_retries.saturating_add(1).max(1);
-        self.retry_policy = RetryPolicy::new(attempts, std::time::Duration::from_millis(500));
+        // `max_attempts` counts the first try as well as the retries.
+        self.retry_policy.max_attempts = max_retries.saturating_add(1);
         self
     }
 

@@ -1,4 +1,4 @@
-﻿import { Injectable } from '@nestjs/common';
+﻿import { ConflictException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
@@ -6,17 +6,42 @@ import {
   VerificationRecord,
   VerificationStatus,
 } from './entities/verification-record.entity';
+import { DocumentsGateway } from '../documents/documents.gateway';
+import { VerificationCacheService } from './verification-cache.service';
 
 @Injectable()
 export class VerificationService {
   constructor(
     @InjectRepository(VerificationRecord)
     private readonly verificationRepository: Repository<VerificationRecord>,
+    private readonly documentsGateway: DocumentsGateway,
+    private readonly verificationCache: VerificationCacheService,
   ) {}
 
-  create(payload: Partial<VerificationRecord>): Promise<VerificationRecord> {
-    const record = this.verificationRepository.create(payload);
-    return this.verificationRepository.save(record);
+  async create(payload: Partial<VerificationRecord>): Promise<VerificationRecord> {
+    if (payload.status === VerificationStatus.CONFIRMED) {
+      const existing = await this.verificationRepository.findOne({
+        where: {
+          documentId: payload.documentId,
+          status: VerificationStatus.CONFIRMED,
+        },
+      });
+
+      if (existing) {
+        throw new ConflictException(
+          'Document already has an active verification record',
+        );
+      }
+    }
+
+    const record = await this.verificationRepository.save(payload);
+    this.verificationCache.invalidateByDocument(record.documentId);
+    this.documentsGateway.notifyVerificationStatusChanged(
+      record.documentId,
+      record.status,
+      null,
+    );
+    return record;
   }
 
   findByDocument(documentId: string): Promise<VerificationRecord[]> {
@@ -34,7 +59,18 @@ export class VerificationService {
     id: string,
     status: VerificationStatus,
   ): Promise<VerificationRecord | null> {
+    const before = await this.verificationRepository.findOne({ where: { id } });
     await this.verificationRepository.update(id, { status });
-    return this.verificationRepository.findOne({ where: { id } });
+    const record = await this.verificationRepository.findOne({ where: { id } });
+
+    if (record) {
+      this.verificationCache.invalidateByDocument(record.documentId);
+      this.documentsGateway.notifyVerificationStatusChanged(
+        record.documentId,
+        record.status,
+        before?.status ?? null,
+      );
+    }
+    return record;
   }
 }

@@ -44,6 +44,69 @@
       "continueWithGithub": "Continuer avec GitHub",
       "resetSuccessToast": "Votre mot de passe a été réinitialisé. Veuillez vous connecter."
     },
+    "sessionRefresh": {
+      "loading": "Actualisation de votre session…",
+      "errorTitle": "Votre session n'a pas pu être actualisée",
+      "errorDescription": "Veuillez vous reconnecter pour continuer."
+    },
+    "oauthCallback": {
+      "loading": "Connexion en cours…",
+      "errorTitle": "La connexion n'a pas pu être terminée",
+      "errorDescription": "Retournez à la page de connexion et réessayez.",
+      "signIn": "Retour à la connexion"
+    },
+    "register": {
+      "title": "Créer votre compte",
+      "subtitle": "Sécurisez vos documents fonciers avec SMALDA",
+      "fullNameLabel": "Nom complet",
+      "fullNamePlaceholder": "Saisissez votre nom complet",
+      "emailLabel": "Adresse e-mail",
+      "emailPlaceholder": "vous@exemple.com",
+      "passwordLabel": "Mot de passe",
+      "passwordPlaceholder": "Créez un mot de passe fort",
+      "confirmPasswordLabel": "Confirmer le mot de passe",
+      "confirmPasswordPlaceholder": "Saisissez à nouveau votre mot de passe",
+      "strengthLabel": "Force du mot de passe",
+      "requirementsLabel": "Exigences du mot de passe",
+      "requirementMet": "Rempli",
+      "requirementNeeded": "À ajouter",
+      "guidance": "Utilisez une phrase secrète plus longue et facile à retenir ; évitez les noms, les dates et les suites répétées.",
+      "strengthSummary": "Force du mot de passe : {label}",
+      "strength": {
+        "empty": "Vide",
+        "weak": "Faible",
+        "fair": "Moyen",
+        "good": "Bon",
+        "strong": "Fort"
+      },
+      "requirements": {
+        "length": "Au moins 8 caractères",
+        "uppercase": "Une lettre majuscule",
+        "lowercase": "Une lettre minuscule",
+        "number": "Un chiffre",
+        "special": "Un caractère spécial"
+      },
+      "submit": "Créer un compte",
+      "submitting": "Création du compte…",
+      "alreadyHaveAccount": "Vous avez déjà un compte ?",
+      "signIn": "Se connecter",
+      "apiErrors": {
+        "emailExists": "Un compte avec cette adresse e-mail existe déjà.",
+        "validation": "Veuillez vérifier les champs indiqués et réessayer.",
+        "generic": "Une erreur est survenue. Veuillez réessayer."
+      },
+      "errors": {
+        "fullNameMin": "Le nom complet doit contenir au moins 2 caractères",
+        "emailInvalid": "Saisissez une adresse e-mail valide",
+        "passwordMin": "Le mot de passe doit contenir au moins 8 caractères",
+        "passwordUppercase": "Le mot de passe doit contenir une lettre majuscule",
+        "passwordLowercase": "Le mot de passe doit contenir une lettre minuscule",
+        "passwordNumber": "Le mot de passe doit contenir un chiffre",
+        "passwordSpecial": "Le mot de passe doit contenir un caractère spécial",
+        "confirmRequired": "Veuillez confirmer votre mot de passe",
+        "passwordMismatch": "Les mots de passe ne correspondent pas"
+      }
+    },
     "forgotPassword": {
       "title": "Réinitialiser votre mot de passe",
       "subtitle": "Saisissez l'adresse e-mail associée à votre compte et nous vous enverrons un lien pour réinitialiser votre mot de passe.",
@@ -75,6 +138,66 @@
       "errorGeneric": "Une erreur est survenue. Veuillez réessayer.",
       "requestNewLink": "Demander un nouveau lien",
       "backToLogin": "Retour à la connexion"
+    },
+    "twoFactor": {
+      "setup": {
+        "title": "Configurer l'authentification à deux facteurs",
+        "loading": "Préparation des identifiants 2FA…",
+        "retry": "Réessayer",
+        "missingSecret": "Impossible d'obtenir la clé de configuration du serveur. Veuillez réessayer.",
+        "initError": "Impossible de démarrer la configuration 2FA. Veuillez réessayer.",
+        "scanInstructions": "Scannez ce code QR avec votre application d'authentification, puis saisissez le code à 6 chiffres affiché.",
+        "qrAlt": "Code QR de configuration de l'authentification à deux facteurs",
+        "qrUnavailable": "Le code QR est trop grand pour être affiché. Saisissez la clé manuellement.",
+        "manualSecret": "Clé de saisie manuelle",
+        "codeLabel": "Code à 6 chiffres de votre application",
+        "codePlaceholder": "123456",
+        "invalidCode": "Saisissez un code valide à 6 chiffres.",
+        "confirm": "Confirmer et activer la 2FA",
+        "confirming": "Confirmation…",
+        "verifyError": "Ce code n'a pas été accepté. Vérifiez votre application d'authentification et réessayez.",
+        "successTitle": "Authentification à deux facteurs activée",
+        "saveCodes": "Conservez ces codes de secours en lieu sûr. Ils ne sont affichés qu'une seule fois.",
+        "noBackupCodes": "Aucun code de secours n'a été renvoyé.",
+        "copy": "Copier les codes",
+        "copied": "Codes copiés",
+        "copyError": "Impossible de copier les codes. Sélectionnez-les manuellement.",
+        "download": "Télécharger (.txt)",
+        "done": "Terminé — retour aux paramètres de sécurité"
+      },
+      "verify": {
+        "title": "Vérification en deux étapes",
+        "description": "Saisissez le code de votre application d'authentification ou utilisez un code de secours pour vous connecter.",
+        "codeLabel": "Code d'authentification à 6 chiffres",
+        "backupCodeLabel": "Code de secours",
+        "codePlaceholder": "123456",
+        "backupPlaceholder": "CODE-1234-5678",
+        "codeRequired": "Saisissez votre code de vérification.",
+        "submit": "Vérifier et continuer",
+        "submitting": "Vérification…",
+        "useBackup": "Utiliser un code de secours",
+        "useAuthenticator": "Utiliser le code de l'application",
+        "expired": "Votre demande de vérification a expiré. Veuillez vous reconnecter.",
+        "rateLimited": "Trop de tentatives. Veuillez patienter avant de réessayer.",
+        "generic": "La vérification a échoué. Veuillez réessayer.",
+        "signIn": "Retour à la connexion"
+      }
+    },
+    "verifyEmail": {
+      "title": "Vérification de l'e-mail",
+      "verifying": "Vérification de votre adresse e-mail...",
+      "successTitle": "E-mail vérifié avec succès !",
+      "successBody": "Votre compte est prêt. Redirection vers la page de connexion dans 3 secondes...",
+      "goToLogin": "Se connecter maintenant",
+      "failureTitle": "Échec de la vérification",
+      "missingToken": "Aucun jeton de vérification dans l'URL.",
+      "genericError": "Impossible de vérifier l'e-mail. Le jeton est peut-être expiré ou invalide.",
+      "resendLabel": "Renvoyer l'e-mail de vérification",
+      "emailPlaceholder": "Saisissez votre adresse e-mail",
+      "sending": "Envoi...",
+      "resend": "Renvoyer l'e-mail",
+      "resendSent": "E-mail de vérification envoyé ! Consultez votre boîte de réception.",
+      "resendError": "Échec du renvoi. Veuillez réessayer."
     }
   },
   "dashboard": {
@@ -98,6 +221,8 @@
   },
   "documents": {
     "title": "Tous les documents",
+    "subtitle": "Consultez, recherchez et gérez vos documents vérifiés.",
+    "upload": "Téléverser un document",
     "filters": {
       "legend": "Filtres de documents",
       "status": "Statut",
@@ -109,6 +234,10 @@
       "riskRange": "Plage de score de risque",
       "apply": "Appliquer les filtres",
       "reset": "Réinitialiser"
+    },
+    "search": {
+      "label": "Rechercher des documents",
+      "placeholder": "Rechercher des documents par titre..."
     },
     "status": {
       "pending": "En attente",
@@ -126,6 +255,9 @@
       "flags": "Signalements",
       "noFlags": "Aucun",
       "moreFlags": "+{count} de plus",
+      "fileSize": "Taille du fichier",
+      "action": "Action",
+      "view": "Voir les détails",
       "download": "Télécharger",
       "downloadLabel": "Télécharger {title}"
     },
@@ -135,6 +267,7 @@
     "loadError": "Échec du chargement des documents",
     "downloadError": "Échec du téléchargement du document.",
     "pagination": {
+      "label": "Pagination des documents",
       "summary": "Affichage de {from} à {to} sur {total}"
     }
   },
@@ -182,5 +315,207 @@
     "docNotFound": "Aucun enregistrement ancré",
     "docNotFoundDescription": "Si vous accédez à cette page via un lien de vérification, le hash demandé n'a jamais été ancré sur le registre Stellar. Cela diffère d'un échec de vérification, qui signifierait qu'un ancrage existe mais ne correspond pas à ce que vous avez soumis.",
     "dashboardHome": "Retour au tableau de bord"
+  },
+  "documentDetail": {
+    "loading": "Chargement des détails du document",
+    "notFound": "Document introuvable.",
+    "loadError": "Impossible de charger le document.",
+    "verifyError": "La vérification a échoué.",
+    "retry": "Réessayer",
+    "uploaded": "Téléversé le {date}",
+    "timelineTitle": "Chronologie du statut",
+    "timelineLabel": "Chronologie du statut du document",
+    "risk": {
+      "title": "Analyse des risques",
+      "unavailable": "L'analyse des risques n'est pas encore disponible pour ce document.",
+      "gaugeLabel": "Score de risque : {score} sur 100",
+      "outOf": "/ 100",
+      "low": "Risque faible",
+      "medium": "Risque moyen",
+      "high": "Risque élevé",
+      "detected": "Détecté",
+      "notDetected": "Non détecté",
+      "weight": "Poids : {value} %",
+      "contribution": "Contribution : {value}"
+    },
+    "location": {
+      "title": "Localisation de la parcelle",
+      "current": "Latitude : {latitude}, Longitude : {longitude}",
+      "missing": "Aucune localisation définie.",
+      "latitude": "Latitude",
+      "longitude": "Longitude",
+      "save": "Définir la localisation",
+      "saving": "Enregistrement...",
+      "invalid": "Saisissez une latitude entre -90 et 90 et une longitude entre -180 et 180.",
+      "error": "Impossible d'enregistrer la localisation."
+    },
+    "actions": {
+      "title": "Actions",
+      "verify": "Vérifier sur Stellar",
+      "downloadReport": "Télécharger le rapport",
+      "fileDispute": "Déposer un litige",
+      "share": "Partager"
+    },
+    "share": {
+      "label": "Partager le document",
+      "title": "Partager le document",
+      "copy": "Copier",
+      "copied": "Copié !",
+      "close": "Fermer"
+    }
+  },
+  "documentReport": {
+    "title": "Rapport de risque",
+    "notFound": "Document introuvable.",
+    "accessDenied": {
+      "title": "Accès refusé",
+      "description": "Vous n'avez pas la permission de consulter ce rapport de document."
+    },
+    "backToDocuments": "Retour aux documents",
+    "backToDocument": "← Retour au document",
+    "downloadPdf": "Télécharger le PDF",
+    "downloadHint": "Télécharger au format PDF",
+    "downloadDisabledHint": "L'analyse n'est pas encore terminée — un score de risque est requis avant de pouvoir télécharger le rapport.",
+    "analysisIncomplete": "L'analyse de ce document n'est pas encore terminée. Le téléchargement du PDF sera activé dès qu'un score de risque sera disponible.",
+    "status": "Statut : {status}",
+    "noRiskFlags": "Aucun signal de risque détecté.",
+    "fields": {
+      "riskScore": "Score de risque",
+      "stellarTxHash": "Hash de transaction Stellar",
+      "anchoredAt": "Ancré le",
+      "fileHash": "Hash du fichier",
+      "riskFlags": "Signaux de risque"
+    },
+    "pdf": {
+      "title": "Rapport de risque du document",
+      "document": "Document : {title}",
+      "status": "Statut : {status}",
+      "riskScore": "Score de risque : {score}/100",
+      "stellarTxHash": "Hash de transaction Stellar : {hash}",
+      "anchoredAt": "Ancré le : {date}",
+      "riskFlags": "Signaux de risque :"
+    }
+  },
+  "documentVerify": {
+    "loading": "Chargement",
+    "notFound": "Document introuvable.",
+    "loadError": "Impossible de charger le document.",
+    "anchorError": "L'ancrage a échoué.",
+    "submitting": "Envoi au réseau Stellar…",
+    "pendingTxHash": "en attente — consultez l'explorateur Stellar",
+    "copy": "Copier",
+    "copyLabel": "Copier {label}",
+    "backToDocuments": "Retour aux documents",
+    "backToDocument": "Retour au document",
+    "printedCertificate": "Certificat de vérification SMALDA — imprimé le {date}",
+    "titles": {
+      "pre": "Ancrer sur Stellar",
+      "processing": "Ancrage en cours",
+      "post": "Vérification terminée"
+    },
+    "pre": {
+      "explainerTitle": "Qu'est-ce que l'ancrage sur la blockchain ?",
+      "explainerBody": "Ancrer votre document sur la blockchain Stellar crée une preuve permanente et infalsifiable de son existence. Une empreinte cryptographique de votre document est inscrite dans un registre public qui ne peut pas être modifié rétroactivement, ce qui permet à n'importe quel tiers de le vérifier de manière indépendante.",
+      "document": "Document",
+      "hashPreview": "Hash SHA-256 (aperçu)",
+      "estimatedCost": "Coût estimé : les frais d'une transaction Stellar (~0,00001 XLM, moins de 0,01 $)",
+      "anchor": "Ancrer sur Stellar"
+    },
+    "post": {
+      "successTitle": "Ancré avec succès sur Stellar",
+      "successBody": "Votre document a été enregistré de façon permanente sur la blockchain Stellar.",
+      "txHash": "Hash de transaction Stellar",
+      "anchoredAt": "Ancré le",
+      "ledger": "Registre",
+      "qrCode": "Code QR",
+      "qrAlt": "Code QR menant à la transaction Stellar",
+      "qrPlaceholder": "Espace réservé pour le code QR",
+      "qrPending": "Code QR disponible après génération côté serveur (BE-85)",
+      "downloadCertificate": "Télécharger le certificat de vérification",
+      "backToDocument": "Retour au document"
+    },
+    "stillProcessing": "Traitement en cours. Cela peut prendre quelques minutes ; la page se mettra à jour à la fin de l'ancrage."
+  },
+  "map": {
+    "title": "Carte des documents",
+    "subtitle": "Vue géographique des documents fonciers.",
+    "summary": "{count, plural, one {# document cartographié affiché} other {# documents cartographiés affichés}} sur {total} enregistrements au total.",
+    "summaryLimited": "{count, plural, one {# document cartographié affiché} other {# documents cartographiés affichés}}. {loaded} enregistrements chargés sur {total}.",
+    "loading": "Chargement…",
+    "refresh": "Actualiser",
+    "resetView": "Réinitialiser la vue",
+    "retry": "Réessayer",
+    "sessionError": "Impossible de vérifier votre session.",
+    "loadError": "Impossible de charger les documents.",
+    "legend": "Légende :",
+    "capped": "Le chargement de la carte est limité à {count} documents. Affinez la liste des documents pour consulter les enregistrements restants.",
+    "missingLocation": "{count, plural, one {# document} other {# documents}} sans données de localisation (exclus de la carte).",
+    "empty": {
+      "title": "Aucune donnée de localisation",
+      "description": "Les documents disposant de coordonnées GPS apparaîtront sur cette carte. Téléversez un document avec des métadonnées de localisation pour le voir ici."
+    },
+    "tileError": {
+      "title": "Échec du chargement des tuiles de la carte",
+      "description": "Le fournisseur de tuiles est injoignable. Vérifiez votre connexion ou réessayez.",
+      "retry": "Recharger la carte"
+    },
+    "popup": {
+      "risk": "Risque : {score}/100",
+      "viewDetails": "Voir les détails →"
+    }
+  },
+  "adminActivity": {
+    "title": "Chronologie de l'activité des utilisateurs",
+    "subtitle": "Chronologie paginée des actions des utilisateurs, la plus récente en premier.",
+    "loadError": "Impossible de charger l'activité. Veuillez réessayer.",
+    "feedTitle": "Flux d'activité",
+    "eventCount": "{count, plural, one {# événement} other {# événements}}",
+    "loading": "Chargement de l'activité…",
+    "empty": "Aucune activité trouvée.",
+    "accessDenied": {
+      "title": "Accès administrateur requis",
+      "description": "Vous devez disposer d'un compte administrateur pour consulter la chronologie d'activité."
+    },
+    "filters": {
+      "label": "Filtres d'activité",
+      "userId": "ID utilisateur",
+      "userIdPlaceholder": "Filtrer par ID utilisateur",
+      "actionType": "Type d'action",
+      "allActionTypes": "Tous les types d'action",
+      "apply": "Appliquer",
+      "reset": "Réinitialiser"
+    },
+    "pagination": {
+      "label": "Pagination",
+      "summary": "Page {page} sur {totalPages}"
+    }
+  },
+  "adminAuditLogs": {
+    "title": "Journaux d'accès HTTP",
+    "subtitle": "Affichage de {pageSize} journaux d'accès au maximum par page.",
+    "loadError": "Impossible de charger les journaux d'audit.",
+    "cardTitle": "Journaux d'audit",
+    "requestCount": "{count, plural, one {# requête trouvée} other {# requêtes trouvées}}",
+    "loading": "Chargement des journaux d'audit…",
+    "empty": "Aucun journal d'audit trouvé.",
+    "filters": {
+      "label": "Filtres des journaux d'audit",
+      "userId": "ID utilisateur",
+      "from": "Du",
+      "to": "Au",
+      "apply": "Appliquer",
+      "reset": "Réinitialiser"
+    },
+    "table": {
+      "ipAddress": "Adresse IP",
+      "timestamp": "Horodatage",
+      "method": "Méthode",
+      "path": "Chemin",
+      "status": "Statut"
+    },
+    "pagination": {
+      "label": "Pagination des journaux d'audit",
+      "summary": "Page {page} sur {totalPages}"
+    }
   }
 }

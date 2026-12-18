@@ -3,6 +3,9 @@ import {
   ValidationResult,
 } from '../entities/validation-request.entity';
 
+/** Stub providers must never be able to report a real-world VALID result. */
+export const PROVIDER_NOT_CONFIGURED = 'provider not configured';
+
 export interface ValidationDocumentParams {
   documentId: string;
   validationType: ValidationType;
@@ -22,9 +25,16 @@ export interface ValidationResponse {
   errorMessage: string | null;
 }
 
+export interface ProviderCircuitState {
+  open: boolean;
+  openUntil: Date | null;
+  failureCount: number;
+}
+
 export interface IValidationProvider {
   validateDocument(
     params: ValidationDocumentParams,
   ): Promise<ValidationResponse>;
   healthCheck(): Promise<boolean>;
+  getCircuitState(): ProviderCircuitState;
 }

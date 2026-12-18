@@ -38,6 +38,9 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Check removed helpers stay removed
+        run: npm run check:dead-helpers
+
       - name: Build (TypeScript check)
         run: npm run build
 
@@ -85,36 +88,37 @@ jobs:
       - name: Check locale parity
         run: npm run check:locales
 
+      # Fails only on hardcoded strings that are not in
+      # scripts/hardcoded-strings-baseline.json (see frontend/README.md).
+      # Non-blocking while the regex heuristic beds in; remove
+      # continue-on-error once the team is happy with its signal.
+      - name: Check hardcoded strings
+        run: npm run check:hardcoded
+        continue-on-error: true
+
       - name: Build
         run: npm run build
         env:
           NEXT_PUBLIC_API_URL: http://localhost:3001
 
-      - name: Typecheck
-        run: npm run typecheck
+      - name: Unit tests with coverage
+        run: npm run test:coverage
 
-      - name: Unit tests
-        run: npm run test
+      - name: Upload frontend coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-coverage
+          path: frontend/coverage/
 
       - name: Accessibility tests (jest-axe)
-        run: npm run test:a11y -- --passWithNoTests
+        run: npm run test:a11y
 
       - name: Install Playwright browsers
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium firefox webkit
 
       - name: E2E tests
         run: npm run test:e2e
-
-      # TODO: Remove --passWithNoTests and switch to test:coverage once real test suites exist
-      # - name: Unit tests with coverage
-      #   run: npm run test:coverage
-      # 
-      # - name: Upload coverage artifact
-      #   if: always()
-      #   uses: actions/upload-artifact@v4
-      #   with:
-      #     name: frontend-coverage
-      #     path: frontend/coverage/
 
   # ─────────────────────────────────────────────
   # SMART CONTRACTS — Rust / Cargo
@@ -149,6 +153,9 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      - name: Check every source file is a declared module
+        run: bash scripts/check_modules_reachable.sh
+
       - name: Clippy (lint)
         run: cargo clippy --all-targets --all-features -- -D warnings
 
@@ -161,20 +168,32 @@ jobs:
       - name: Bench (compile only)
         run: cargo bench --no-run
 
+      # The coverage script is the only enforcement of the per-module floors,
+      # and it is a plain Python file that nothing exercised. A regression
+      # there (min_total_percent being declared and never read, for instance)
+      # would silently disable the aggregate gate.
+      - name: Coverage threshold script tests
+        run: python3 scripts/test_check_coverage.py
+        working-directory: contract
+
+      - name: Install cargo-deny
+        run: cargo install cargo-deny
+
+      # Runs on every PR and push, not just the schedule. Advisory databases
+      # are only as fresh as the last fetch, so a deny check that only runs on a
+      # cron lets a newly disclosed vulnerability sit unreported for up to a
+      # week. cargo-deny fetches the db on first use and caches it, so this is
+      # cheap after the first run.
+      - name: Dependency policy check (cargo-deny)
+        run: cargo deny check
+
+      # cargo-audit is the slower, deeper scan and stays on the schedule.
       - name: Install cargo-audit
         run: cargo install cargo-audit
         if: github.event_name == 'schedule'
 
       - name: Security audit (cargo-audit)
         run: cargo audit
-        if: github.event_name == 'schedule'
-
-      - name: Install cargo-deny
-        run: cargo install cargo-deny
-        if: github.event_name == 'schedule'
-
-      - name: Dependency policy check (cargo-deny)
-        run: cargo deny check
         if: github.event_name == 'schedule'
         # ─────────────────────────────────────────────
   # BACKEND E2E — NestJS + Postgres + Redis
@@ -215,6 +234,8 @@ jobs:
 
     env:
       NODE_ENV: test
+      APP_URL: http://localhost:3001
+      FRONTEND_URL: http://localhost:3000
       DATABASE_HOST: localhost
       DATABASE_PORT: 5432
       DATABASE_USER: postgres
@@ -222,9 +243,26 @@ jobs:
       DATABASE_NAME: smalda_test
       REDIS_HOST: localhost
       REDIS_PORT: 6379
-      STELLAR_NETWORK: testnet
+      REDIS_PASSWORD: ''
+      STELLAR_NETWORK: Test SDF Network ; September 2015
+      STELLAR_SECRET_KEY: SDUMMYTESTKEYFORCIE2E123456789012345678901234567890
       STELLAR_HORIZON_URL: https://horizon-testnet.stellar.org
       JWT_SECRET: ci-test-secret-32-chars-minimum-ok
+      JWT_REFRESH_SECRET: ci-test-refresh-secret-32-chars-ok
+      JWT_EXPIRATION: 1h
+      JWT_REFRESH_EXPIRATION: 7d
+      GOOGLE_CLIENT_ID: ci-test-google-client-id
+      GOOGLE_CLIENT_SECRET: ci-test-google-client-secret
+      GOOGLE_CALLBACK_URL: http://localhost:3001/api/v1/auth/google/callback
+      GITHUB_CLIENT_ID: ci-test-github-client-id
+      GITHUB_CLIENT_SECRET: ci-test-github-client-secret
+      GITHUB_CALLBACK_URL: http://localhost:3001/api/v1/auth/github/callback
+      MAIL_HOST: localhost
+      MAIL_PORT: '1025'
+      MAIL_USER: test@smalda.com
+      MAIL_PASSWORD: test
+      MAIL_FROM: test@smalda.com
+      UPLOAD_DIR: ./uploads-test
 
     steps:
       - name: Checkout code
@@ -244,4 +282,4 @@ jobs:
         run: npm run migration:run
 
       - name: E2E tests
-        run: npm run test:e2e -- --passWithNoTests
+        run: npm run test:e2e

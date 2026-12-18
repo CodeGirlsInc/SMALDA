@@ -1,12 +1,15 @@
 import {
   BadRequestException,
+  Body,
   ConflictException,
   Controller,
   ForbiddenException,
   Get,
   NotFoundException,
+  Optional,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   Req,
@@ -14,7 +17,6 @@ import {
   UploadedFile,
   UseGuards,
   UseInterceptors,
-  UsePipes,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ConfigService } from '@nestjs/config';
@@ -26,17 +28,31 @@ import { lookup } from 'mime-types';
 import * as multer from 'multer';
 
 import { DocumentsService } from './documents.service';
+import { DocumentExportService } from './document-export.service';
+import { DocumentFiltersDto } from './dto/document-filters.dto';
 import { DocumentStatus, Document } from './entities/document.entity';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { User } from '../users/entities/user.entity';
+import { User, UserRole } from '../users/entities/user.entity';
 import { QueueService } from '../queue/queue.service';
 import { VerificationService } from '../verification/verification.service';
+import { VerificationCacheService } from '../verification/verification-cache.service';
+import { AccessLogsService } from '../access-logs/access-logs.service';
+import { MetricsService } from '../metrics/metrics.service';
+import { StellarService } from '../stellar/stellar.service';
 import { FileValidationPipe } from './pipes/file-validation.pipe';
 import { ListDocumentsDto } from './dto/list-documents.dto';
+import { UploadDocumentDto } from './dto/upload-document.dto';
 import { DocumentResponseDto } from './dto/document-response.dto';
+import { CreateDocumentDto } from './dto/create-document.dto';
+import { UpdateDocumentLocationDto } from './dto/update-document-location.dto';
+import {
+  DOCUMENT_ALLOWED_MIME_TYPES,
+  DOCUMENT_MAX_FILE_SIZE_BYTES,
+} from '../common/api-contracts';
 
-const ALLOWED_MIME_TYPES = ['application/pdf', 'image/png', 'image/jpeg'];
-const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
+const ALLOWED_MIME_TYPES = DOCUMENT_ALLOWED_MIME_TYPES;
+const MAX_FILE_SIZE_BYTES = DOCUMENT_MAX_FILE_SIZE_BYTES;
+const DEFAULT_USER_QUOTA = 20;
 
 const multerStorage = multer.memoryStorage();
 
@@ -46,7 +62,9 @@ const fileFilter: multer.Options['fileFilter'] = (_req, file, callback) => {
   }
 
   return callback(
-    new BadRequestException('Only PDF, PNG, or JPEG files are allowed'),
+    new BadRequestException(
+      'Only PDF, PNG, JPEG, or SVG files are allowed',
+    ),
   );
 };
 
@@ -57,6 +75,11 @@ export class DocumentsController {
     private readonly configService: ConfigService,
     private readonly queueService: QueueService,
     private readonly verificationService: VerificationService,
+    private readonly verificationCache: VerificationCacheService,
+    private readonly accessLogsService: AccessLogsService,
+    private readonly metricsService: MetricsService,
+    private readonly exportService: DocumentExportService,
+    @Optional() private readonly stellarService?: StellarService,
   ) {}
 
   @Post('upload')
@@ -68,11 +91,12 @@ export class DocumentsController {
       limits: { fileSize: MAX_FILE_SIZE_BYTES },
     }),
   )
-  @UsePipes(FileValidationPipe)
   async uploadDocument(
-    @UploadedFile() file: Express.Multer.File,
+    @UploadedFile(FileValidationPipe) file: Express.Multer.File,
+    @Body() dto: UploadDocumentDto,
     @Req() req: Request & { user?: User },
     @Res() res: Response,
+    @Body() body: CreateDocumentDto = {},
   ) {
     if (!file) {
       throw new BadRequestException('File is required');
@@ -83,8 +107,16 @@ export class DocumentsController {
       throw new BadRequestException('Authenticated user is required');
     }
 
+    const coordinates = this.parseCoordinates(
+      body?.latitude,
+      body?.longitude,
+    );
+
+    const userQuota =
+      this.configService.get<number>('USER_DOCUMENT_QUOTA') ?? DEFAULT_USER_QUOTA;
+
     const fileHash = createHash('sha256').update(file.buffer).digest('hex');
-    const existing = await this.documentsService.findByFileHash(fileHash);
+    const existing = await this.documentsService.findByFileHash(fileHash, req.user.id);
     if (existing) {
       return res.status(200).send(existing);
     }
@@ -100,17 +132,28 @@ export class DocumentsController {
     const targetPath = join(uploadDir, filename);
     await fs.writeFile(targetPath, file.buffer);
 
-    const document = await this.documentsService.create({
-      ownerId: user.id,
-      title: file.originalname,
-      filePath: targetPath,
-      fileHash,
-      fileSize: file.size,
-      mimeType: file.mimetype,
-      status: DocumentStatus.PENDING,
-    });
+    let document: Document;
+    try {
+      document = await this.documentsService.createWithinQuota(
+        {
+          ownerId: user.id,
+          title: dto?.title || body?.title || file.originalname,
+          filePath: targetPath,
+          fileHash,
+          fileSize: file.size,
+          mimeType: file.mimetype,
+          status: DocumentStatus.PENDING,
+          ...coordinates,
+        },
+        userQuota,
+      );
+    } catch (error) {
+      await fs.unlink(targetPath).catch(() => undefined);
+      throw error;
+    }
 
-    await this.queueService.enqueueAnalyze(document.id, req.requestId);
+    this.metricsService.incDocumentsSubmitted();
+    await this.queueService.enqueueAnalyze(document.id, (req as any).requestId);
     return res.status(202).send(document);
   }
 
@@ -126,6 +169,7 @@ export class DocumentsController {
       query.page!,
       query.limit!,
       query.status,
+      query.search,
     );
 
     return {
@@ -136,10 +180,77 @@ export class DocumentsController {
     };
   }
 
+  // The export routes must be declared before `@Get(':id')`, otherwise
+  // "export" would be parsed as a document id.
+
+  @Get('export/excel')
+  @UseGuards(JwtAuthGuard)
+  async exportExcel(
+    @Query() filters: DocumentFiltersDto,
+    @Req() req: Request & { user?: User },
+    @Res() res: Response,
+  ) {
+    // Always the caller's own documents, whatever `ownerId` the query carries.
+    const { data } = await this.documentsService.findFiltered(filters, {
+      restrictToOwnerId: req.user!.id,
+    });
+    const buffer = await this.exportService.toExcel(data);
+    res.set({
+      'Content-Type':
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': 'attachment; filename="documents.xlsx"',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.send(buffer);
+  }
+
+  @Get('export/pdf')
+  @UseGuards(JwtAuthGuard)
+  async exportPdf(
+    @Query() filters: DocumentFiltersDto,
+    @Req() req: Request & { user?: User },
+    @Res() res: Response,
+  ) {
+    const { data } = await this.documentsService.findFiltered(filters, {
+      restrictToOwnerId: req.user!.id,
+    });
+    const buffer = await this.exportService.toPdf(data, 'Document portfolio');
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': 'attachment; filename="documents.pdf"',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.send(buffer);
+  }
+
+  @Get(':id/export/pdf')
+  @UseGuards(JwtAuthGuard)
+  async exportDocumentPdf(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request & { user?: User },
+    @Res() res: Response,
+  ) {
+    const document = await this.documentsService.findById(id);
+    if (!document) {
+      throw new NotFoundException('Document not found');
+    }
+    this.assertOwnerOrAdmin(document, req.user);
+    const buffer = await this.exportService.toPdf(
+      [document],
+      `Report: ${document.title}`,
+    );
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="document-${document.id}-report.pdf"`,
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.send(buffer);
+  }
+
   @Get(':id')
   @UseGuards(JwtAuthGuard)
   async getDocument(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Req() req: Request & { user?: User },
   ) {
     const user = req.user!;
@@ -149,18 +260,46 @@ export class DocumentsController {
       throw new NotFoundException('Document not found');
     }
 
-    if (document.ownerId !== user.id && user.role !== 'admin') {
-      throw new ForbiddenException('Access denied');
-    }
+    this.assertOwnerOrAdmin(document, user);
 
     return toDocumentResponse(document);
+  }
+
+  @Patch(':id/location')
+  @UseGuards(JwtAuthGuard)
+  async updateLocation(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: UpdateDocumentLocationDto,
+    @Req() req: Request & { user?: User },
+  ) {
+    const document = await this.documentsService.findById(id);
+    if (!document) {
+      throw new NotFoundException('Document not found');
+    }
+
+    this.assertOwnerOrAdmin(document, req.user);
+
+    const { latitude, longitude } = this.parseCoordinates(
+      body?.latitude,
+      body?.longitude,
+      true,
+    );
+    const updated = await this.documentsService.updateLocation(
+      id,
+      latitude!,
+      longitude!,
+    );
+
+    await this.queueService.enqueueAnalyze(id, (req as any).requestId);
+
+    return toDocumentResponse(updated ?? document);
   }
 
   @Post(':id/verify')
   @UseGuards(JwtAuthGuard)
   async verifyDocument(
-    @Param('id') id: string,
-    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request & { user?: User },
     @Res() res: Response,
   ) {
     const document = await this.documentsService.findById(id);
@@ -168,11 +307,13 @@ export class DocumentsController {
       throw new NotFoundException('Document not found');
     }
 
+    this.assertOwnerOrAdmin(document, req.user);
+
     if (document.status === DocumentStatus.VERIFIED) {
       throw new ConflictException('Document has already been verified');
     }
 
-    await this.queueService.enqueueAnchor(document.id, req.requestId);
+    await this.queueService.enqueueAnchor(document.id, (req as any).requestId);
 
     return res.status(202).json({
       message: 'Verification queued',
@@ -182,11 +323,16 @@ export class DocumentsController {
 
   @Get(':id/verification')
   @UseGuards(JwtAuthGuard)
-  async getVerification(@Param('id') id: string) {
+  async getVerification(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request & { user?: User },
+  ) {
     const document = await this.documentsService.findById(id);
     if (!document) {
       throw new NotFoundException('Document not found');
     }
+
+    this.assertOwnerOrAdmin(document, req.user);
 
     const record = await this.verificationService.findLatestByDocument(id);
     if (!record) {
@@ -196,6 +342,35 @@ export class DocumentsController {
     }
 
     return record;
+  }
+
+  @Patch(':id/revoke')
+  @UseGuards(JwtAuthGuard)
+  async revokeAccess(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request & { user?: User },
+  ) {
+    const document = await this.documentsService.findById(id);
+    if (!document) {
+      throw new NotFoundException('Document not found');
+    }
+
+    this.assertOwnerOrAdmin(document, req.user);
+
+    // Propagate the revocation to the verifier/chain before marking the record
+    // revoked in the database, so a failed chain write never leaves the two
+    // disagreeing about the document's status.
+    if (this.stellarService) {
+      await this.stellarService.revokeHash(
+        document.fileHash,
+        'Access revoked by document owner',
+        req.user?.id,
+      );
+    }
+
+    const updated = await this.documentsService.revokeAccess(id);
+    this.verificationCache.invalidateByDocument(id);
+    return { message: 'Access revoked', documentId: updated?.id, status: updated?.status };
   }
 
   @Get(':id/download')
@@ -211,25 +386,95 @@ export class DocumentsController {
     }
 
     const user = req.user;
-    if (!user || document.ownerId !== user.id) {
-      throw new NotFoundException('Document not found');
+    this.assertOwnerOrAdmin(document, user);
+
+    const isAdminDownload = document.ownerId !== user!.id;
+    // BE audit — every download is recorded in the access-log trail.
+    await this.accessLogsService.logDocumentAccess(
+      document.id,
+      isAdminDownload ? 'admin-download' : 'download',
+      user!.id,
+      req.ip,
+      typeof req.headers['user-agent'] === 'string'
+        ? req.headers['user-agent']
+        : undefined,
+    );
+
+    // Pre-check that the file exists on disk before creating the stream.
+    try {
+      await fs.stat(document.filePath);
+    } catch {
+      throw new NotFoundException('File not found on disk');
     }
 
     const stream = createReadStream(document.filePath);
     const contentType =
-      lookup(document.filePath) || document.mimeType || 'application/octet-stream';
+      document.mimeType || lookup(document.filePath) || 'application/octet-stream';
+
+    const safeFilename = this.downloadFilename(document);
 
     res.set({
       'Content-Type': contentType,
-      'Content-Disposition': `attachment; filename="${document.title}"`,
+      'Content-Disposition': `attachment; filename="${safeFilename}"`,
       'X-Content-Type-Options': 'nosniff',
     });
 
-    stream.on('error', () => {
-      throw new NotFoundException('File not found on disk');
-    });
-
     stream.pipe(res);
+  }
+
+  private parseCoordinates(
+    latitude?: unknown,
+    longitude?: unknown,
+    required = false,
+  ): { latitude?: number; longitude?: number } {
+    const hasLatitude =
+      latitude !== undefined && latitude !== null && latitude !== '';
+    const hasLongitude =
+      longitude !== undefined && longitude !== null && longitude !== '';
+
+    if (!hasLatitude && !hasLongitude) {
+      if (required) {
+        throw new BadRequestException('latitude and longitude are required');
+      }
+      return {};
+    }
+
+    if (!hasLatitude || !hasLongitude) {
+      throw new BadRequestException(
+        'latitude and longitude must be provided together',
+      );
+    }
+
+    const parsedLatitude = Number(latitude);
+    const parsedLongitude = Number(longitude);
+    if (
+      !Number.isFinite(parsedLatitude) ||
+      !Number.isFinite(parsedLongitude) ||
+      parsedLatitude < -90 ||
+      parsedLatitude > 90 ||
+      parsedLongitude < -180 ||
+      parsedLongitude > 180
+    ) {
+      throw new BadRequestException('Coordinates are out of range');
+    }
+
+    return { latitude: parsedLatitude, longitude: parsedLongitude };
+  }
+
+  private assertOwnerOrAdmin(document: Document, user?: User): void {
+    if (!user) {
+      throw new ForbiddenException('Access denied');
+    }
+    if (document.ownerId !== user.id && user.role !== UserRole.ADMIN) {
+      throw new ForbiddenException('Access denied');
+    }
+  }
+
+  private downloadFilename(document: Document): string {
+    const base = (document.title || 'document')
+      .replace(/[^a-zA-Z0-9._-]/g, '_')
+      .replace(/\.(pdf|png|jpe?g|svg|bin)$/i, '');
+    return `${base || 'document'}${this.safeExtension(document.mimeType)}`;
   }
 
   private safeExtension(mimeType: string): string {
@@ -240,10 +485,18 @@ export class DocumentsController {
         return '.png';
       case 'image/jpeg':
         return '.jpg';
+      case 'image/svg+xml':
+        return '.svg';
       default:
         return '.bin';
     }
   }
+}
+
+function toNullableNumber(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const numberValue = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(numberValue) ? numberValue : null;
 }
 
 function toDocumentResponse(document: Document): DocumentResponseDto {
@@ -251,8 +504,11 @@ function toDocumentResponse(document: Document): DocumentResponseDto {
     id: document.id,
     title: document.title,
     status: document.status,
-    riskScore: document.riskScore,
-    riskFlags: document.riskFlags,
+    riskScore: toNullableNumber(document.riskScore),
+    riskFlags: document.riskFlags ?? null,
+    fileSize: document.fileSize,
+    latitude: toNullableNumber(document.latitude),
+    longitude: toNullableNumber(document.longitude),
     createdAt: document.createdAt,
     updatedAt: document.updatedAt,
   };

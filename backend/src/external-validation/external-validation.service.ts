@@ -1,26 +1,63 @@
 import {
+  BadRequestException,
   Injectable,
   Logger,
   NotFoundException,
-  BadRequestException,
+  PayloadTooLargeException,
 } from '@nestjs/common';
-import type { Repository } from 'typeorm';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import {
   ValidationRequest,
-  type ValidationProvider,
   ValidationStatus,
   ValidationResult,
   ValidationType,
 } from './entities/validation-request.entity';
-import type {
-  CreateValidationRequestDto,
-  QueryValidationRequestDto,
-  RetryValidationDto,
-} from './dto/validation-request.dto';
-import type { IValidationProvider } from './interfaces/validation-provider.interface';
-import type { LandRegistryProvider } from './providers/land-registry.provider';
-import type { GovernmentIdProvider } from './providers/government-id.provider';
-import type { BusinessRegistrationProvider } from './providers/business-registration.provider';
+import { CreateValidationRequestDto } from './dto/validation-request.dto';
+import {
+  assertJsonPayloadSize,
+  MAX_JSON_PAYLOAD_BYTES,
+} from './dto/bounded-json.util';
+import { IValidationProvider } from './interfaces/validation-provider.interface';
+import { LandRegistryProvider } from './providers/land-registry.provider';
+import { GovernmentIdProvider } from './providers/government-id.provider';
+import { BusinessRegistrationProvider } from './providers/business-registration.provider';
+
+/**
+ * Raw provider errors are logged server-side only. Clients always see this
+ * generic message instead of an upstream error string or stack trace.
+ */
+const GENERIC_FAILURE_MESSAGE =
+  'External validation could not be completed; the request needs manual review';
+const SENSITIVE_PAYLOAD_KEYS = new Set([
+  'providerError',
+  'error',
+  'errorMessage',
+  'upstreamError',
+  'stack',
+]);
+
+function sanitizePayload(
+  payload: Record<string, any> | null | undefined,
+): Record<string, any> | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const safe: Record<string, any> = {};
+  for (const [key, value] of Object.entries(payload)) {
+    if (SENSITIVE_PAYLOAD_KEYS.has(key)) continue;
+    safe[key] =
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? sanitizePayload(value)
+        : value;
+  }
+  return safe;
+}
+
+function toSafeResponse(request: ValidationRequest): ValidationRequest {
+  return {
+    ...request,
+    responsePayload: sanitizePayload(request.responsePayload),
+  } as ValidationRequest;
+}
 
 @Injectable()
 export class ExternalValidationService {
@@ -28,8 +65,8 @@ export class ExternalValidationService {
   private readonly providers = new Map<ValidationType, IValidationProvider>();
 
   constructor(
+    @InjectRepository(ValidationRequest)
     private validationRequestRepository: Repository<ValidationRequest>,
-    private validationProviderRepository: Repository<ValidationProvider>,
     private landRegistryProvider: LandRegistryProvider,
     private governmentIdProvider: GovernmentIdProvider,
     private businessRegistrationProvider: BusinessRegistrationProvider,
@@ -55,7 +92,6 @@ export class ExternalValidationService {
       `Creating validation request for document: ${createDto.documentId}`,
     );
 
-    // Check if provider is available
     const provider = this.providers.get(createDto.validationType);
     if (!provider) {
       throw new BadRequestException(
@@ -63,7 +99,15 @@ export class ExternalValidationService {
       );
     }
 
-    // Create validation request record
+    try {
+      assertJsonPayloadSize(createDto.requestPayload, 'requestPayload');
+      assertJsonPayloadSize(createDto.metadata, 'metadata');
+    } catch (error) {
+      throw new PayloadTooLargeException(
+        error.message || `Payload exceeds ${MAX_JSON_PAYLOAD_BYTES} bytes`,
+      );
+    }
+
     const validationRequest = this.validationRequestRepository.create({
       documentId: createDto.documentId,
       validationType: createDto.validationType,
@@ -76,21 +120,16 @@ export class ExternalValidationService {
     const savedRequest =
       await this.validationRequestRepository.save(validationRequest);
 
-    // Process validation asynchronously
-    this.processValidationAsync(savedRequest.id);
+    // Queue the work without blocking the request, but never leave a rejected
+    // promise unhandled if the provider or the database fails.
+    void this.processValidation(savedRequest.id).catch((error) => {
+      this.logger.error(
+        `Unhandled error while processing validation ${savedRequest.id}: ${error?.message}`,
+        error?.stack,
+      );
+    });
 
     return savedRequest;
-  }
-
-  private async processValidationAsync(requestId: string) {
-    try {
-      await this.processValidation(requestId);
-    } catch (error) {
-      this.logger.error(
-        `Async validation processing failed for request ${requestId}: ${error.message}`,
-        error.stack,
-      );
-    }
   }
 
   async processValidation(requestId: string): Promise<ValidationRequest> {
@@ -102,14 +141,14 @@ export class ExternalValidationService {
     }
 
     if (request.status !== ValidationStatus.PENDING) {
-      throw new BadRequestException(
-        `Validation request ${requestId} is not in pending status`,
+      this.logger.warn(
+        `Validation request ${requestId} is not in pending status, current status: ${request.status}`,
       );
+      return toSafeResponse(request);
     }
 
     this.logger.log(`Processing validation request: ${requestId}`);
 
-    // Update status to in progress
     request.status = ValidationStatus.IN_PROGRESS;
     await this.validationRequestRepository.save(request);
 
@@ -121,7 +160,6 @@ export class ExternalValidationService {
         );
       }
 
-      // Perform validation
       const validationResponse = await provider.validateDocument({
         documentId: request.documentId,
         validationType: request.validationType,
@@ -129,25 +167,23 @@ export class ExternalValidationService {
         metadata: request.metadata,
       });
 
-      // Update request with response
+      if (!validationResponse.success) {
+        this.logger.warn(
+          `Provider for ${request.validationType} did not complete validation ${requestId}: ${validationResponse.errorMessage}`,
+        );
+        request.status = ValidationStatus.FAILED;
+        request.result = ValidationResult.UNSURE;
+        request.errorMessage = GENERIC_FAILURE_MESSAGE;
+        request.responsePayload = { configured: false };
+        request.validatedAt = null;
+        return toSafeResponse(await this.validationRequestRepository.save(request));
+      }
+
       request.status = ValidationStatus.COMPLETED;
       request.result = validationResponse.result;
-      request.responsePayload = validationResponse.data;
-      request.validationDetails = {
-        confidenceScore: validationResponse.confidenceScore,
-        externalReferenceId: validationResponse.externalReferenceId,
-        validatedAt: validationResponse.validatedAt,
-        expiresAt: validationResponse.expiresAt,
-        metadata: validationResponse.metadata,
-      };
-      request.validatedAt = validationResponse.validatedAt;
-      request.expiresAt = validationResponse.expiresAt;
-      request.confidenceScore = validationResponse.confidenceScore;
-      request.externalReferenceId = validationResponse.externalReferenceId;
-
-      if (!validationResponse.success) {
-        request.errorMessage = validationResponse.errorMessage;
-      }
+      request.responsePayload = sanitizePayload(validationResponse.data);
+      request.validatedAt = new Date();
+      request.errorMessage = null;
 
       const updatedRequest =
         await this.validationRequestRepository.save(request);
@@ -155,209 +191,64 @@ export class ExternalValidationService {
       this.logger.log(
         `Validation completed for request ${requestId}: ${request.result}`,
       );
-      return updatedRequest;
+      return toSafeResponse(updatedRequest);
     } catch (error) {
       this.logger.error(
-        `Validation failed for request ${requestId}: ${error.message}`,
-        error.stack,
+        `Validation failed for request ${requestId}: ${error?.message}`,
+        error?.stack,
       );
 
-      // Update request with error
       request.status = ValidationStatus.FAILED;
-      request.result = ValidationResult.ERROR;
-      request.errorMessage = error.message;
-      request.responsePayload = { error: error.message };
+      request.result = ValidationResult.UNSURE;
+      request.errorMessage = GENERIC_FAILURE_MESSAGE;
+      request.responsePayload = { degraded: true };
+      request.validatedAt = null;
 
-      return this.validationRequestRepository.save(request);
+      return toSafeResponse(await this.validationRequestRepository.save(request));
     }
   }
 
-  async findAll(
-    queryDto: QueryValidationRequestDto,
-  ): Promise<{ requests: ValidationRequest[]; total: number }> {
-    const {
-      documentId,
-      validationType,
-      status,
-      result,
-      requestedBy,
-      limit,
-      offset,
-    } = queryDto;
-
-    const queryBuilder =
-      this.validationRequestRepository.createQueryBuilder('validation_request');
-
-    if (documentId) {
-      queryBuilder.andWhere('validation_request.documentId = :documentId', {
-        documentId,
-      });
-    }
-
-    if (validationType) {
-      queryBuilder.andWhere(
-        'validation_request.validationType = :validationType',
-        { validationType },
-      );
-    }
-
-    if (status) {
-      queryBuilder.andWhere('validation_request.status = :status', { status });
-    }
-
-    if (result) {
-      queryBuilder.andWhere('validation_request.result = :result', { result });
-    }
-
-    if (requestedBy) {
-      queryBuilder.andWhere('validation_request.requestedBy = :requestedBy', {
-        requestedBy,
-      });
-    }
-
-    queryBuilder
-      .orderBy('validation_request.createdAt', 'DESC')
-      .skip(offset)
-      .take(limit);
-
-    const [requests, total] = await queryBuilder.getManyAndCount();
-
-    return { requests, total };
-  }
-
-  async findOne(id: string): Promise<ValidationRequest> {
-    const request = await this.validationRequestRepository.findOne({
-      where: { id },
-    });
-
-    if (!request) {
-      throw new NotFoundException(`Validation request with ID ${id} not found`);
-    }
-
-    return request;
+  async getProvidersHealth(): Promise<
+    Array<{
+      provider: ValidationType;
+      status: 'online' | 'degraded';
+      healthy: boolean;
+      circuitOpen: boolean;
+      circuitOpenUntil: string | null;
+      failureCount: number;
+      checkedAt: string;
+    }>
+  > {
+    const checkedAt = new Date().toISOString();
+    return Promise.all(
+      Array.from(this.providers.entries()).map(async ([provider, instance]) => {
+        const healthy = await instance.healthCheck();
+        const circuit = instance.getCircuitState();
+        return {
+          provider,
+          status: healthy ? 'online' : 'degraded',
+          healthy,
+          circuitOpen: circuit.open,
+          circuitOpenUntil: circuit.openUntil?.toISOString() ?? null,
+          failureCount: circuit.failureCount,
+          checkedAt,
+        };
+      }),
+    );
   }
 
   async findByDocument(documentId: string): Promise<ValidationRequest[]> {
-    return this.validationRequestRepository.find({
+    const requests = await this.validationRequestRepository.find({
       where: { documentId },
       order: { createdAt: 'DESC' },
     });
+    return requests.map(toSafeResponse);
   }
 
-  async retryValidation(
-    requestId: string,
-    retryDto: RetryValidationDto,
-  ): Promise<ValidationRequest> {
-    const request = await this.findOne(requestId);
-
-    if (request.status === ValidationStatus.IN_PROGRESS) {
-      throw new BadRequestException('Validation is already in progress');
-    }
-
-    // Update payload if provided
-    if (retryDto.updatedPayload) {
-      request.requestPayload = {
-        ...request.requestPayload,
-        ...retryDto.updatedPayload,
-      };
-    }
-
-    // Reset status and clear previous results
-    request.status = ValidationStatus.PENDING;
-    request.result = null;
-    request.responsePayload = null;
-    request.validationDetails = null;
-    request.errorMessage = null;
-    request.validatedAt = null;
-    request.expiresAt = null;
-    request.confidenceScore = null;
-    request.externalReferenceId = null;
-
-    // Add retry metadata
-    request.metadata = {
-      ...request.metadata,
-      retryCount: (request.metadata?.retryCount || 0) + 1,
-      retryReason: retryDto.reason,
-      retriedAt: new Date().toISOString(),
-    };
-
-    const updatedRequest = await this.validationRequestRepository.save(request);
-
-    // Process validation asynchronously
-    this.processValidationAsync(updatedRequest.id);
-
-    return updatedRequest;
-  }
-
-  async getValidationStats(): Promise<any> {
-    const stats = await this.validationRequestRepository
-      .createQueryBuilder('validation_request')
-      .select([
-        'validation_request.validationType as validationType',
-        'validation_request.status as status',
-        'validation_request.result as result',
-        'COUNT(*) as count',
-        'AVG(validation_request.confidenceScore) as avgConfidenceScore',
-      ])
-      .groupBy(
-        'validation_request.validationType, validation_request.status, validation_request.result',
-      )
-      .getRawMany();
-
-    return stats;
-  }
-
-  async checkProviderHealth(): Promise<Record<string, boolean>> {
-    const healthStatus: Record<string, boolean> = {};
-
-    for (const [type, provider] of this.providers.entries()) {
-      try {
-        healthStatus[type] = await provider.healthCheck();
-      } catch (error) {
-        this.logger.error(
-          `Health check failed for provider ${type}: ${error.message}`,
-        );
-        healthStatus[type] = false;
-      }
-    }
-
-    return healthStatus;
-  }
-
-  async isDocumentValidated(
-    documentId: string,
-  ): Promise<{ isValidated: boolean; validationResults: ValidationRequest[] }> {
-    const validationResults = await this.findByDocument(documentId);
-
-    const completedValidations = validationResults.filter(
-      (v) =>
-        v.status === ValidationStatus.COMPLETED &&
-        v.result === ValidationResult.VALID,
-    );
-
-    return {
-      isValidated: completedValidations.length > 0,
-      validationResults,
-    };
-  }
-
-  async expireOldValidations(daysToExpire = 30): Promise<number> {
-    const cutoffDate = new Date();
-    cutoffDate.setDate(cutoffDate.getDate() - daysToExpire);
-
-    const result = await this.validationRequestRepository
-      .createQueryBuilder()
-      .update(ValidationRequest)
-      .set({ status: ValidationStatus.EXPIRED })
-      .where('expiresAt < :cutoffDate', { cutoffDate })
-      .andWhere('status IN (:...activeStatuses)', {
-        activeStatuses: [
-          ValidationStatus.PENDING,
-          ValidationStatus.IN_PROGRESS,
-          ValidationStatus.COMPLETED,
-        ],
-      })
-      .execute();
-    return result.affected || 0;
+  async findById(requestId: string): Promise<ValidationRequest | null> {
+    const request = await this.validationRequestRepository.findOne({
+      where: { id: requestId },
+    });
+    return request ? toSafeResponse(request) : null;
   }
 }

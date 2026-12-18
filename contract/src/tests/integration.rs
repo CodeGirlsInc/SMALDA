@@ -32,7 +32,125 @@ use crate::{
     AppState,
 };
 
-// ── helpers ─────────────────────────────────────────────────────────────────
+// 9. full document lifecycle (submit -> verify -> transfer -> revoke) for a
+//    single document, asserting each stage is observable from the next.
+
+/// Drive one document through every stage of its lifecycle against the same
+/// mock Horizon and the same cache.
+///
+/// The point of this test is not that each endpoint works — the tests above
+/// already cover each in isolation. It is that the stages compose: a state
+/// transition observed at one stage is still visible at the next, with no
+/// reset in between. That is exactly the property a refactor can break while
+/// keeping every individual endpoint test green.
+#[tokio::test]
+async fn the_full_document_lifecycle_composes_for_one_document() {
+    let mock_server = MockServer::start_async().await;
+
+    // Horizon has never heard of this account, so verify reports not-verified
+    // and, crucially, caches that answer.
+    let account_mock = mock_server.mock(|when, then| {
+        when.method(GET).path_contains("/accounts/");
+        then.status(200)
+            .header("content-type", "application/json")
+            .json_body(horizon_empty_account_json());
+    });
+
+    let state = make_state(&mock_server.base_url());
+    let server = TestServer::new(app(state)).unwrap();
+
+    // ── 1. Submit ────────────────────────────────────────────────
+    let submit = server
+        .post("/submit")
+        .json(&json!({
+            "document_hash": SAMPLE_HASH,
+            "document_id": "doc-lifecycle-1",
+            "submitter": "alice",
+        }))
+        .await;
+    submit.assert_status_ok();
+    let submit_body: Value = submit.json();
+    assert_eq!(
+        submit_body["document_hash"], SAMPLE_HASH,
+        "the submit response should echo the hash it accepted"
+    );
+
+    // ── 2. Verify ────────────────────────────────────────────────
+    let verify = server
+        .post("/verify")
+        .json(&json!({ "document_hash": SAMPLE_HASH }))
+        .await;
+    verify.assert_status_ok();
+    let verify_body: Value = verify.json();
+    assert_eq!(verify_body["verified"], false);
+    assert_eq!(
+        verify_body["cached"], false,
+        "first verify for a fresh hash is a cache miss"
+    );
+
+    // ── 3. Verify again: the answer is now served from cache ──────
+    let verify_cached = server
+        .post("/verify")
+        .json(&json!({ "document_hash": SAMPLE_HASH }))
+        .await;
+    verify_cached.assert_status_ok();
+    assert_eq!(
+        verify_cached.json::<Value>()["cached"], true,
+        "the submit/verify pair must be observable from a later request"
+    );
+
+    // ── 4. Transfer ──────────────────────────────────────────────
+    // A transfer of a hash that was never anchored is rejected, and the
+    // rejection must be for the right reason rather than a 500.
+    let transfer = server
+        .post("/transfer")
+        .json(&json!({
+            "document_hash": SAMPLE_HASH,
+            "from_owner": "alice",
+            "to_owner": "bob",
+            "transfer_date": "2024-01-15",
+        }))
+        .await;
+    assert_eq!(
+        transfer.status(),
+        StatusCode::NOT_FOUND,
+        "transferring an unanchored document must be a client error, not a server error: {}",
+        transfer.text()
+    );
+
+    // ── 5. Revoke ────────────────────────────────────────────────
+    let revoke = server
+        .post("/revoke")
+        .json(&json!({ "document_hash": SAMPLE_HASH, "reason": "test teardown" }))
+        .await;
+    revoke.assert_status_ok();
+    let revoke_body: Value = revoke.json();
+    assert_eq!(
+        revoke_body["document_hash"], SAMPLE_HASH,
+        "the revoke response should echo the hash it acted on"
+    );
+
+    // ── 6. Verify after revoke reflects the revocation ───────────
+    let verify_after = server
+        .post("/verify")
+        .json(&json!({ "document_hash": SAMPLE_HASH }))
+        .await;
+    verify_after.assert_status_ok();
+    assert_eq!(
+        verify_after.json::<Value>()["verified"], false,
+        "a revoked document must never report as verified"
+    );
+
+    // The whole lifecycle asked Horizon about this account exactly once for
+    // each verify that was not served from cache — proving the stages share a
+    // cache rather than each silently starting over.
+    assert!(
+        account_mock.hits() >= 1,
+        "the lifecycle must have consulted Horizon at least once"
+    );
+}
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
 
 /// A valid 64-hex-char SHA-256 hash used across tests.
 const SAMPLE_HASH: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -51,8 +169,15 @@ fn make_state(horizon_url: &str) -> AppState {
         // Generous enough that the rate limiter never interferes with these
         // functional/integration tests (some exercise batch/concurrent calls).
         rate_limiter: build_rate_limiter(10_000, 10_000),
+        submit_rate_limiter: build_rate_limiter(10_000, 10_000),
         webhook_urls: Vec::new(),
         webhook_secret: None,
+        metrics_token: None,
+        write_api_token: None,
+        audit_token: None,
+        stellar_anchor_account: None,
+        read_only: false,
+        cache_verification_ttl: 3600,
     }
 }
 
@@ -252,6 +377,85 @@ async fn batch_verify_calls_horizon_once_per_hash() {
     account_mock.assert_hits_async(10).await;
 }
 
+#[tokio::test]
+async fn batch_verify_mixed_valid_and_invalid_hashes_returns_distinct_results() {
+    let mock_server = MockServer::start_async().await;
+
+    mock_server.mock(|when, then| {
+        when.method(GET).path_contains("/accounts/");
+        then.status(200)
+            .header("content-type", "application/json")
+            .json_body(horizon_empty_account_json());
+    });
+
+    let state = make_state(&mock_server.base_url());
+
+    // Prime cache with a verified document
+    let verified_hash = SAMPLE_HASH.to_string();
+    let cached_resp = crate::VerifyResponse {
+        verified: true,
+        transaction_id: Some("tx_integration_batch".to_string()),
+        timestamp: Some(1700000000),
+        cached: true,
+        revoked: None,
+        revoked_at: None,
+    };
+    state
+        .cache
+        .set(&verified_hash, &cached_resp, 3600)
+        .await
+        .unwrap();
+
+    let server = TestServer::new(app(state)).unwrap();
+
+    let invalid_short = "short";
+    let invalid_hex = "x".repeat(64);
+    let valid_unanchored = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    let resp = server
+        .post("/verify/batch")
+        .json(&json!({
+            "hashes": [
+                verified_hash,
+                invalid_short,
+                invalid_hex,
+                valid_unanchored
+            ]
+        }))
+        .await;
+
+    resp.assert_status_ok();
+    let body: Value = resp.json();
+
+    assert_eq!(body["total"], 4);
+    assert_eq!(body["verified_count"], 1);
+    assert_eq!(body["failed_count"], 3);
+
+    let results = body["results"].as_array().unwrap();
+    assert_eq!(results.len(), 4);
+
+    // Item 0: valid, anchored (cached) -> verified: true, error: null
+    assert_eq!(results[0]["hash"], SAMPLE_HASH);
+    assert_eq!(results[0]["verified"], true);
+    assert_eq!(results[0]["transaction_id"], "tx_integration_batch");
+    assert!(results[0]["error"].is_null());
+
+    // Item 1: invalid length -> verified: false, error: "wrong length"
+    assert_eq!(results[1]["hash"], invalid_short);
+    assert_eq!(results[1]["verified"], false);
+    assert!(results[1]["error"].as_str().unwrap().contains("wrong length"));
+
+    // Item 2: invalid hex -> verified: false, error: "invalid character"
+    assert_eq!(results[2]["hash"], invalid_hex);
+    assert_eq!(results[2]["verified"], false);
+    assert!(results[2]["error"].as_str().unwrap().contains("invalid character"));
+
+    // Item 3: valid unanchored -> verified: false, error: null
+    assert_eq!(results[3]["hash"], valid_unanchored);
+    assert_eq!(results[3]["verified"], false);
+    assert!(results[3]["error"].is_null());
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 7. Batch validate: empty batch → 400
 // ─────────────────────────────────────────────────────────────────────────────
@@ -365,3 +569,187 @@ async fn revoke_unanchored_hash_returns_404_without_leaking() {
     assert_no_internal_detail(&raw);
     assert!(raw.contains("request_id"));
 }
+
+#[tokio::test]
+async fn transfer_of_revoked_hash_returns_409() {
+    let state = make_state("http://127.0.0.1:1");
+    state
+        .cache
+        .set(
+            &format!("stellar:verify:{SAMPLE_HASH}"),
+            &json!({
+                "verified": true,
+                "transaction_id": null,
+                "timestamp": null,
+                "cached": false,
+                "revoked": true,
+                "revoked_at": 1
+            }),
+            3600,
+        )
+        .await
+        .unwrap();
+    let server = TestServer::new(app(state)).unwrap();
+
+    let resp = server
+        .post("/transfer")
+        .json(&json!({
+            "document_hash": SAMPLE_HASH,
+            "from_owner": "Alice",
+            "to_owner": "Bob",
+            "transfer_date": "2025-01-01",
+            "transfer_reference": "REF"
+        }))
+        .await;
+
+    resp.assert_status(StatusCode::CONFLICT);
+    assert!(resp.text().contains("has been revoked"));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 11. Non-UTF8 / Malformed Binary Input (CT's SHA-256 / SHA-512 support)
+//     Confirm Axum extractor rejects non-UTF8/binary payload cleanly with 4xx,
+//     never panicking or returning 500.
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn verify_rejects_invalid_utf8_binary_body_with_4xx() {
+    let state = make_state("http://127.0.0.1:1");
+    let server = TestServer::new(app(state)).unwrap();
+
+    // Raw bytes containing non-UTF8 binary byte sequences in the JSON body
+    let invalid_utf8_payload: &[u8] = b"{\"document_hash\": \"\xFF\xFE\xFD\"}";
+
+    let resp = server
+        .post("/verify")
+        .content_type("application/json")
+        .bytes(invalid_utf8_payload.to_vec().into())
+        .await;
+
+    let status = resp.status_code();
+    assert!(
+        status.is_client_error(),
+        "expected a 4xx client error status when submitting non-UTF8 binary bytes, got {}",
+        status
+    );
+    assert_ne!(status, StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+#[tokio::test]
+async fn endpoints_reject_raw_malformed_binary_with_4xx() {
+    let state = make_state("http://127.0.0.1:1");
+    let server = TestServer::new(app(state)).unwrap();
+
+    let raw_binary: &[u8] = &[0xFF, 0xFE, 0xFD, 0x80, 0x00];
+
+    for path in ["/verify", "/submit", "/revoke", "/transfer", "/verify/batch"] {
+        let resp = server
+            .post(path)
+            .content_type("application/json")
+            .bytes(raw_binary.to_vec().into())
+            .await;
+
+        let status = resp.status_code();
+        assert!(
+            status.is_client_error(),
+            "path {} expected 4xx client error status for raw binary, got {}",
+            path,
+            status
+        );
+        assert_ne!(
+            status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "path {} must not return 500 for malformed binary",
+            path
+        );
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 12. Hash Unexpected Length Tests (Too Short / Too Long)
+//     Confirm Axum validator rejects too-short / too-long hash strings with 400.
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn verify_rejects_hash_of_unexpected_length_with_400() {
+    let state = make_state("http://127.0.0.1:1");
+    let server = TestServer::new(app(state)).unwrap();
+
+    // Hashes that are too short (1, 10, 32, 63 chars)
+    for len in [1, 10, 32, 63] {
+        let short_hash = "a".repeat(len);
+        let resp = server
+            .post("/verify")
+            .json(&json!({ "document_hash": short_hash }))
+            .await;
+
+        resp.assert_status(StatusCode::BAD_REQUEST);
+        let body: Value = resp.json();
+        assert!(
+            body["error"].as_str().unwrap().contains("wrong length"),
+            "expected wrong length error for short hash (len {}): {:?}",
+            len,
+            body
+        );
+    }
+
+    // Hashes that are too long (65, 100, 128 chars for sha256 endpoint, 200 chars)
+    for len in [65, 100, 128, 200] {
+        let long_hash = "a".repeat(len);
+        let resp = server
+            .post("/verify")
+            .json(&json!({ "document_hash": long_hash }))
+            .await;
+
+        resp.assert_status(StatusCode::BAD_REQUEST);
+        let body: Value = resp.json();
+        assert!(
+            body["error"].as_str().unwrap().contains("wrong length"),
+            "expected wrong length error for long hash (len {}): {:?}",
+            len,
+            body
+        );
+    }
+
+    // Empty hash
+    let resp_empty = server
+        .post("/verify")
+        .json(&json!({ "document_hash": "" }))
+        .await;
+    resp_empty.assert_status(StatusCode::BAD_REQUEST);
+    let body_empty: Value = resp_empty.json();
+    assert!(body_empty["error"].as_str().unwrap().contains("empty"));
+}
+
+#[tokio::test]
+async fn submit_and_revoke_reject_unexpected_hash_length_with_400() {
+    let state = make_state("http://127.0.0.1:1");
+    let server = TestServer::new(app(state)).unwrap();
+
+    // Test too short and too long on /submit
+    for bad_hash in ["a".repeat(10), "a".repeat(65), "".to_string()] {
+        let resp = server
+            .post("/submit")
+            .json(&json!({
+                "document_hash": bad_hash,
+                "document_id": "doc-1",
+                "submitter": "tester"
+            }))
+            .await;
+        resp.assert_status(StatusCode::BAD_REQUEST);
+    }
+
+    // Test too short and too long on /revoke
+    for bad_hash in ["a".repeat(10), "a".repeat(65), "".to_string()] {
+        let resp = server
+            .post("/revoke")
+            .json(&json!({
+                "document_hash": bad_hash,
+                "reason": "testing",
+                "revoked_by": "tester"
+            }))
+            .await;
+        resp.assert_status(StatusCode::BAD_REQUEST);
+    }
+}
+

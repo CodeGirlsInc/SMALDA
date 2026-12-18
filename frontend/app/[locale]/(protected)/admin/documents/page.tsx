@@ -1,9 +1,13 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { useRouter } from "@/i18n/navigation";
+import { FileText } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { useRouter, usePathname } from "@/i18n/navigation";
 import { EmptyState } from "@/components/EmptyState";
+import { apiUrl } from "@/lib/api-config";
+import { getAccessToken } from "@/lib/session";
 
 // ---------------------------------------------------------------------------
 // Types matching the backend Document entity + User owner
@@ -40,8 +44,6 @@ interface PaginatedResponse {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
 
 function riskColor(score?: number | null): string {
   if (score == null) return "text-gray-400";
@@ -88,26 +90,75 @@ const DEFAULT_FILTERS: Filters = {
   dateTo: "",
 };
 
+/** Reads filters + page out of the URL so an admin view can be shared via its link. */
+function filtersFromSearchParams(params: URLSearchParams): {
+  filters: Filters;
+  page: number;
+} {
+  const riskMin = Number(params.get("riskMin"));
+  const riskMax = Number(params.get("riskMax"));
+  return {
+    filters: {
+      status: params.get("status") ?? DEFAULT_FILTERS.status,
+      ownerEmail: params.get("ownerEmail") ?? DEFAULT_FILTERS.ownerEmail,
+      riskMin: Number.isFinite(riskMin) && params.has("riskMin") ? riskMin : DEFAULT_FILTERS.riskMin,
+      riskMax: Number.isFinite(riskMax) && params.has("riskMax") ? riskMax : DEFAULT_FILTERS.riskMax,
+      dateFrom: params.get("dateFrom") ?? DEFAULT_FILTERS.dateFrom,
+      dateTo: params.get("dateTo") ?? DEFAULT_FILTERS.dateTo,
+    },
+    page: Math.max(1, Number(params.get("page")) || 1),
+  };
+}
+
+function searchParamsFromFilters(f: Filters, page: number): URLSearchParams {
+  const params = new URLSearchParams();
+  if (page > 1) params.set("page", String(page));
+  if (f.status) params.set("status", f.status);
+  if (f.ownerEmail) params.set("ownerEmail", f.ownerEmail);
+  if (f.riskMin > 0) params.set("riskMin", String(f.riskMin));
+  if (f.riskMax < 1) params.set("riskMax", String(f.riskMax));
+  if (f.dateFrom) params.set("dateFrom", f.dateFrom);
+  if (f.dateTo) params.set("dateTo", f.dateTo);
+  return params;
+}
+
 // ---------------------------------------------------------------------------
 // Page component
 // ---------------------------------------------------------------------------
 
 export default function AdminDocumentsPage() {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const t = useTranslations("documents");
   const tCommon = useTranslations("common");
+
+  const initial = filtersFromSearchParams(searchParams);
   const [documents, setDocuments] = useState<AdminDocument[]>([]);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(initial.page);
   const PAGE_SIZE = 20;
 
-  const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
+  const [filters, setFilters] = useState<Filters>(initial.filters);
   const [appliedFilters, setAppliedFilters] =
-    useState<Filters>(DEFAULT_FILTERS);
+    useState<Filters>(initial.filters);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [accessDenied, setAccessDenied] = useState(false);
+  const didMount = useRef(false);
+
+  // Keep the URL in sync so an admin's filtered + paginated view can be shared.
+  useEffect(() => {
+    if (!didMount.current) {
+      didMount.current = true;
+      return;
+    }
+    const params = searchParamsFromFilters(appliedFilters, page);
+    const qs = params.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appliedFilters, page]);
 
   const fetchDocuments = useCallback(
     async (currentPage: number, f: Filters) => {
@@ -128,20 +179,15 @@ export default function AdminDocumentsPage() {
       if (f.dateTo) params.set("dateTo", f.dateTo);
 
       try {
-        const token =
-          typeof window !== "undefined"
-            ? localStorage.getItem("auth-token")
-            : null;
+        const token = getAccessToken();
 
-        const res = await fetch(
-          `${API_BASE}/api/admin/documents?${params.toString()}`,
-          {
-            headers: {
-              "Content-Type": "application/json",
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            },
-          }
-        );
+        const res = await fetch(apiUrl("/admin/documents", params), {
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+        });
 
         if (res.status === 403) {
           // FE-44 admin guard — non-admins must not see the listing.
@@ -181,13 +227,11 @@ export default function AdminDocumentsPage() {
 
   const handleDownload = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    const token =
-      typeof window !== "undefined"
-        ? localStorage.getItem("auth-token")
-        : null;
+    const token = getAccessToken();
 
     try {
-      const res = await fetch(`${API_BASE}/api/documents/${id}/export/pdf`, {
+      const res = await fetch(apiUrl(`/documents/${id}/export/pdf`), {
+        credentials: "include",
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!res.ok) throw new Error("Download failed");
@@ -387,7 +431,11 @@ export default function AdminDocumentsPage() {
       )}
 
       {!loading && !error && documents.length === 0 && (
-        <EmptyState title={t("empty")} description={t("emptyHint")} />
+        <EmptyState
+          title={t("empty")}
+          description={t("emptyHint")}
+          icon={<FileText className="h-10 w-10" aria-hidden="true" />}
+        />
       )}
 
       {!loading && documents.length > 0 && (

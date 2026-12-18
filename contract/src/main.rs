@@ -99,6 +99,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         webhook_secret: config.webhook_secret.clone(),
         metrics_token: config.metrics_token.clone(),
         write_api_token: config.write_api_token.clone(),
+        audit_token: config.audit_token.clone(),
     };
     let app = app(state);
 
@@ -110,7 +111,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shutdown_timeout = Duration::from_secs(config.shutdown_timeout_secs);
     let notify = Arc::new(Notify::new());
 
-    let server = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal(notify.clone()));
+    let server = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal(notify.clone()));
 
     tokio::select! {
         result = server => {

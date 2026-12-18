@@ -1,25 +1,13 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
+import type { DocumentStatus, ParcelDocument } from "@/types/parcel";
+import { stellarTxUrl } from "@/lib/stellar";
 
-// ─────────────────────────────────────────────
-// Types
-// ─────────────────────────────────────────────
-export type DocumentStatus = "VERIFIED" | "PENDING" | "FLAGGED" | "REJECTED";
-
-export interface ParcelDocument {
-  id: string;
-  name: string;
-  status: DocumentStatus;
-  /** 0–100 */
-  riskScore: number;
-  ownerName: string | null;
-  isOwnedByViewer: boolean;
-  stellarAnchorDate: string | null;
-  stellarTxHash: string | null;
-  flags: string[];
-  detailsUrl: string;
-}
+// Re-exported for backward compatibility with any existing imports of
+// these types from this component file; the canonical definitions now
+// live in @/types/parcel.
+export type { DocumentStatus, ParcelDocument };
 
 interface ParcelSidebarProps {
   document: ParcelDocument | null;
@@ -267,7 +255,7 @@ export default function ParcelSidebar({
                 </a>
                 {document.stellarTxHash && (
                   <a
-                    href={`https://stellar.expert/explorer/public/tx/${document.stellarTxHash}`}
+                    href={stellarTxUrl(document.stellarTxHash)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-sm font-medium text-blue-600 hover:underline"

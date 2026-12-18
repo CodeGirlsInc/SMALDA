@@ -1,10 +1,9 @@
 import { test, expect } from "@playwright/test";
 
 test.describe("Smoke tests", () => {
-  test("homepage redirects to the default locale", async ({ page }) => {
+  test("protected dashboard redirects unauthenticated users to login", async ({ page }) => {
     const response = await page.goto("/");
-    // next-intl redirects to /en when localePrefix is 'as-needed' for 'en'
-    expect(response?.url()).toContain("/en");
+    expect(response?.url()).toContain("/login");
   });
 
   test("login page renders the sign-in form", async ({ page }) => {
@@ -17,6 +16,14 @@ test.describe("Smoke tests", () => {
     await expect(
       page.getByRole("button", { name: /sign in/i })
     ).toBeVisible();
+  });
+
+  test("retired /document URLs redirect to the canonical /documents route", async ({ page }) => {
+    const response = await page.goto("/document/abc");
+    // /document/abc → /documents/abc, which then requires sign-in.
+    const finalUrl = new URL(response!.url());
+    expect(finalUrl.pathname).toContain("/login");
+    expect(finalUrl.searchParams.get("redirect")).toBe("/documents/abc");
   });
 
   test("unsupported locale falls back to default", async ({ page }) => {

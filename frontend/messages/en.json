@@ -44,6 +44,69 @@
       "continueWithGithub": "Continue with GitHub",
       "resetSuccessToast": "Your password has been reset. Please sign in."
     },
+    "sessionRefresh": {
+      "loading": "Refreshing your session…",
+      "errorTitle": "Your session could not be refreshed",
+      "errorDescription": "Please sign in again to continue."
+    },
+    "oauthCallback": {
+      "loading": "Completing sign-in…",
+      "errorTitle": "Sign-in could not be completed",
+      "errorDescription": "Return to the sign-in page and try again.",
+      "signIn": "Back to sign in"
+    },
+    "register": {
+      "title": "Create your account",
+      "subtitle": "Secure your land documents with SMALDA",
+      "fullNameLabel": "Full name",
+      "fullNamePlaceholder": "Enter your full name",
+      "emailLabel": "Email address",
+      "emailPlaceholder": "you@example.com",
+      "passwordLabel": "Password",
+      "passwordPlaceholder": "Create a strong password",
+      "confirmPasswordLabel": "Confirm password",
+      "confirmPasswordPlaceholder": "Re-enter your password",
+      "strengthLabel": "Password strength",
+      "requirementsLabel": "Password requirements",
+      "requirementMet": "Met",
+      "requirementNeeded": "Needed",
+      "guidance": "Use a longer passphrase you can remember; avoid names, dates, and repeated sequences.",
+      "strengthSummary": "Password strength: {label}",
+      "strength": {
+        "empty": "Empty",
+        "weak": "Weak",
+        "fair": "Fair",
+        "good": "Good",
+        "strong": "Strong"
+      },
+      "requirements": {
+        "length": "At least 8 characters",
+        "uppercase": "One uppercase letter",
+        "lowercase": "One lowercase letter",
+        "number": "One number",
+        "special": "One special character"
+      },
+      "submit": "Create account",
+      "submitting": "Creating account…",
+      "alreadyHaveAccount": "Already have an account?",
+      "signIn": "Sign in",
+      "apiErrors": {
+        "emailExists": "An account with this email already exists.",
+        "validation": "Please review the highlighted fields and try again.",
+        "generic": "We couldn't create your account. Please try again."
+      },
+      "errors": {
+        "fullNameMin": "Full name must be at least 2 characters",
+        "emailInvalid": "Enter a valid email address",
+        "passwordMin": "Password must be at least 8 characters",
+        "passwordUppercase": "Password must include an uppercase letter",
+        "passwordLowercase": "Password must include a lowercase letter",
+        "passwordNumber": "Password must include a number",
+        "passwordSpecial": "Password must include a special character",
+        "confirmRequired": "Please confirm your password",
+        "passwordMismatch": "Passwords do not match"
+      }
+    },
     "forgotPassword": {
       "title": "Reset your password",
       "subtitle": "Enter the email address associated with your account and we'll send you a link to reset your password.",
@@ -75,6 +138,66 @@
       "errorGeneric": "Something went wrong. Please try again.",
       "requestNewLink": "Request a new link",
       "backToLogin": "Back to sign in"
+    },
+    "twoFactor": {
+      "setup": {
+        "title": "Set up two-factor authentication",
+        "loading": "Preparing your 2FA credentials…",
+        "retry": "Try again",
+        "missingSecret": "We couldn't get a setup secret from the server. Please try again.",
+        "initError": "Could not start 2FA setup. Please try again.",
+        "scanInstructions": "Scan this QR code with your authenticator app, then enter the 6-digit code it shows.",
+        "qrAlt": "QR code for two-factor authentication setup",
+        "qrUnavailable": "The QR code is too large to display. Enter the secret manually.",
+        "manualSecret": "Manual entry secret",
+        "codeLabel": "6-digit code from your app",
+        "codePlaceholder": "123456",
+        "invalidCode": "Enter a valid 6-digit code.",
+        "confirm": "Confirm and enable 2FA",
+        "confirming": "Confirming…",
+        "verifyError": "That code wasn't accepted. Check your authenticator app and try again.",
+        "successTitle": "Two-factor authentication enabled",
+        "saveCodes": "Save these backup codes in a safe place. They are shown only once.",
+        "noBackupCodes": "No backup codes were returned.",
+        "copy": "Copy codes",
+        "copied": "Codes copied",
+        "copyError": "Could not copy the codes. Select them manually.",
+        "download": "Download (.txt)",
+        "done": "Done — return to security settings"
+      },
+      "verify": {
+        "title": "Two-factor verification",
+        "description": "Enter the code from your authenticator app or use a backup code to sign in.",
+        "codeLabel": "6-digit authenticator code",
+        "backupCodeLabel": "Backup code",
+        "codePlaceholder": "123456",
+        "backupPlaceholder": "CODE-1234-5678",
+        "codeRequired": "Enter your verification code.",
+        "submit": "Verify and continue",
+        "submitting": "Verifying…",
+        "useBackup": "Use an emergency backup code",
+        "useAuthenticator": "Use authenticator app code",
+        "expired": "Your verification request has expired. Sign in again.",
+        "rateLimited": "Too many attempts. Please wait before trying again.",
+        "generic": "Verification failed. Please try again.",
+        "signIn": "Back to sign in"
+      }
+    },
+    "verifyEmail": {
+      "title": "Email Verification",
+      "verifying": "Verifying your email address...",
+      "successTitle": "Email Verified Successfully!",
+      "successBody": "Your account is ready. Redirecting to login page in 3 seconds...",
+      "goToLogin": "Go to Login Now",
+      "failureTitle": "Verification Failed",
+      "missingToken": "No verification token provided in URL.",
+      "genericError": "Failed to verify email. The token may be expired or invalid.",
+      "resendLabel": "Resend Verification Email",
+      "emailPlaceholder": "Enter your registered email",
+      "sending": "Sending...",
+      "resend": "Resend Email",
+      "resendSent": "Verification email sent! Check your inbox.",
+      "resendError": "Failed to resend. Please try again."
     }
   },
   "dashboard": {
@@ -98,6 +221,8 @@
   },
   "documents": {
     "title": "All Documents",
+    "subtitle": "View, search, and manage your verified documents.",
+    "upload": "Upload New Document",
     "filters": {
       "legend": "Document filters",
       "status": "Status",
@@ -109,6 +234,10 @@
       "riskRange": "Risk score range",
       "apply": "Apply filters",
       "reset": "Reset"
+    },
+    "search": {
+      "label": "Search documents",
+      "placeholder": "Search documents by title..."
     },
     "status": {
       "pending": "Pending",
@@ -126,6 +255,9 @@
       "flags": "Flags",
       "noFlags": "None",
       "moreFlags": "+{count} more",
+      "fileSize": "File size",
+      "action": "Action",
+      "view": "View details",
       "download": "Download",
       "downloadLabel": "Download {title}"
     },
@@ -135,6 +267,7 @@
     "loadError": "Failed to load documents",
     "downloadError": "Failed to download document.",
     "pagination": {
+      "label": "Document pagination",
       "summary": "Showing {from}–{to} of {total}"
     }
   },
@@ -182,5 +315,207 @@
     "docNotFound": "No record anchored",
     "docNotFoundDescription": "If you reached this page from a verification link, the hash you opened has never been anchored on the Stellar ledger. This is distinct from a verification failure, which would mean an anchor exists but did not match what you submitted.",
     "dashboardHome": "Return to dashboard"
+  },
+  "documentDetail": {
+    "loading": "Loading document details",
+    "notFound": "Document not found.",
+    "loadError": "Failed to load document.",
+    "verifyError": "Verification failed.",
+    "retry": "Retry",
+    "uploaded": "Uploaded {date}",
+    "timelineTitle": "Status Timeline",
+    "timelineLabel": "Document status timeline",
+    "risk": {
+      "title": "Risk Analysis",
+      "unavailable": "Risk analysis not yet available for this document.",
+      "gaugeLabel": "Risk score: {score} out of 100",
+      "outOf": "/ 100",
+      "low": "Low Risk",
+      "medium": "Medium Risk",
+      "high": "High Risk",
+      "detected": "Detected",
+      "notDetected": "Not detected",
+      "weight": "Weight: {value}%",
+      "contribution": "Contribution: {value}"
+    },
+    "location": {
+      "title": "Parcel location",
+      "current": "Latitude: {latitude}, Longitude: {longitude}",
+      "missing": "No location set yet.",
+      "latitude": "Latitude",
+      "longitude": "Longitude",
+      "save": "Set location",
+      "saving": "Saving...",
+      "invalid": "Enter a latitude between -90 and 90 and a longitude between -180 and 180.",
+      "error": "Could not save location."
+    },
+    "actions": {
+      "title": "Actions",
+      "verify": "Verify on Stellar",
+      "downloadReport": "Download Report",
+      "fileDispute": "File Dispute",
+      "share": "Share"
+    },
+    "share": {
+      "label": "Share document",
+      "title": "Share Document",
+      "copy": "Copy",
+      "copied": "Copied!",
+      "close": "Close"
+    }
+  },
+  "documentReport": {
+    "title": "Risk report",
+    "notFound": "Document not found.",
+    "accessDenied": {
+      "title": "Access denied",
+      "description": "You do not have permission to view this document report."
+    },
+    "backToDocuments": "Back to documents",
+    "backToDocument": "← Back to document",
+    "downloadPdf": "Download PDF",
+    "downloadHint": "Download as PDF",
+    "downloadDisabledHint": "Analysis is not complete yet — a risk score is required before the report can be downloaded.",
+    "analysisIncomplete": "This document hasn’t completed analysis yet. The PDF download will be enabled once a risk score is available.",
+    "status": "Status: {status}",
+    "noRiskFlags": "No risk flags detected.",
+    "fields": {
+      "riskScore": "Risk score",
+      "stellarTxHash": "Stellar transaction hash",
+      "anchoredAt": "Anchored at",
+      "fileHash": "File hash",
+      "riskFlags": "Risk flags"
+    },
+    "pdf": {
+      "title": "Document Risk Report",
+      "document": "Document: {title}",
+      "status": "Status: {status}",
+      "riskScore": "Risk score: {score}/100",
+      "stellarTxHash": "Stellar tx hash: {hash}",
+      "anchoredAt": "Anchored at: {date}",
+      "riskFlags": "Risk flags:"
+    }
+  },
+  "documentVerify": {
+    "loading": "Loading",
+    "notFound": "Document not found.",
+    "loadError": "Failed to load document.",
+    "anchorError": "Anchoring failed.",
+    "submitting": "Submitting to Stellar network…",
+    "pendingTxHash": "pending — check Stellar explorer",
+    "copy": "Copy",
+    "copyLabel": "Copy {label}",
+    "backToDocuments": "Back to Documents",
+    "backToDocument": "Back to document",
+    "printedCertificate": "SMALDA Verification Certificate — printed {date}",
+    "titles": {
+      "pre": "Anchor on Stellar",
+      "processing": "Anchoring in Progress",
+      "post": "Verification Complete"
+    },
+    "pre": {
+      "explainerTitle": "What is blockchain anchoring?",
+      "explainerBody": "Anchoring your document on the Stellar blockchain creates a permanent, tamper-proof record of its existence. A cryptographic hash of your document is written to a public ledger that cannot be altered retroactively, enabling independent verification by any third party.",
+      "document": "Document",
+      "hashPreview": "SHA-256 Hash (preview)",
+      "estimatedCost": "Estimated cost: one Stellar transaction fee (~0.00001 XLM, less than $0.01)",
+      "anchor": "Anchor on Stellar"
+    },
+    "post": {
+      "successTitle": "Successfully Anchored on Stellar",
+      "successBody": "Your document has been permanently recorded on the Stellar blockchain.",
+      "txHash": "Stellar Transaction Hash",
+      "anchoredAt": "Anchored At",
+      "ledger": "Ledger",
+      "qrCode": "QR Code",
+      "qrAlt": "QR code linking to Stellar transaction",
+      "qrPlaceholder": "QR code placeholder",
+      "qrPending": "QR code available after server-side generation (BE-85)",
+      "downloadCertificate": "Download Verification Certificate",
+      "backToDocument": "Back to Document"
+    },
+    "stillProcessing": "Still processing. This can take a few minutes; the page will update when anchoring finishes."
+  },
+  "map": {
+    "title": "Document Map",
+    "subtitle": "Geographic view of land documents.",
+    "summary": "Showing {count, plural, one {# mapped document} other {# mapped documents}} from {total} total records.",
+    "summaryLimited": "Showing {count, plural, one {# mapped document} other {# mapped documents}}. Loaded {loaded} of {total} records.",
+    "loading": "Loading…",
+    "refresh": "Refresh",
+    "resetView": "Reset view",
+    "retry": "Retry",
+    "sessionError": "Unable to verify your session.",
+    "loadError": "Failed to load documents.",
+    "legend": "Legend:",
+    "capped": "Map loading is capped at {count} documents. Narrow the document list to inspect the remaining records.",
+    "missingLocation": "{count, plural, one {# document} other {# documents}} without location data (excluded from the map).",
+    "empty": {
+      "title": "No location data",
+      "description": "Documents with GPS coordinates will appear on this map. Upload a document with location metadata to see it here."
+    },
+    "tileError": {
+      "title": "Map tiles failed to load",
+      "description": "The map tile provider could not be reached. Check your connection or try again.",
+      "retry": "Retry map"
+    },
+    "popup": {
+      "risk": "Risk: {score}/100",
+      "viewDetails": "View details →"
+    }
+  },
+  "adminActivity": {
+    "title": "User Activity Timeline",
+    "subtitle": "Paginated user-action timeline, most recent first.",
+    "loadError": "Could not load activity. Please try again.",
+    "feedTitle": "Activity feed",
+    "eventCount": "{count, plural, one {# event} other {# events}}",
+    "loading": "Loading activity…",
+    "empty": "No activity found.",
+    "accessDenied": {
+      "title": "Admin access required",
+      "description": "You need an administrator account to view the activity timeline."
+    },
+    "filters": {
+      "label": "Activity filters",
+      "userId": "User ID",
+      "userIdPlaceholder": "Filter by user id",
+      "actionType": "Action type",
+      "allActionTypes": "All action types",
+      "apply": "Apply",
+      "reset": "Reset"
+    },
+    "pagination": {
+      "label": "Pagination",
+      "summary": "Page {page} of {totalPages}"
+    }
+  },
+  "adminAuditLogs": {
+    "title": "HTTP Access Logs",
+    "subtitle": "Showing at most {pageSize} access logs per page.",
+    "loadError": "Failed to load audit logs.",
+    "cardTitle": "Audit Logs",
+    "requestCount": "{count, plural, one {# request} other {# requests}} found",
+    "loading": "Loading audit logs…",
+    "empty": "No audit logs found.",
+    "filters": {
+      "label": "Audit log filters",
+      "userId": "User ID",
+      "from": "From",
+      "to": "To",
+      "apply": "Apply",
+      "reset": "Reset"
+    },
+    "table": {
+      "ipAddress": "IP Address",
+      "timestamp": "Timestamp",
+      "method": "Method",
+      "path": "Path",
+      "status": "Status"
+    },
+    "pagination": {
+      "label": "Audit log pagination",
+      "summary": "Page {page} of {totalPages}"
+    }
   }
 }

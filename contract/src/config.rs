@@ -53,6 +53,8 @@ pub struct AppConfig {
     pub metrics_token: Option<String>,
     /// Bearer token required on the write routes (`VERIFIER_API_TOKEN`).
     pub write_api_token: Option<String>,
+    /// Bearer token required to read `/audit`.
+    pub audit_token: Option<String>,
     pub cache_verification_ttl: u64,
     pub shutdown_timeout_secs: u64,
 }
@@ -206,6 +208,17 @@ impl AppConfig {
                     .to_string(),
             );
         }
+
+        let audit_token = env::var("AUDIT_API_TOKEN")
+            .ok()
+            .map(|token| token.trim().to_string())
+            .filter(|token| !token.is_empty());
+        if is_production && audit_token.is_none() {
+            errors.push(
+                "AUDIT_API_TOKEN must be set in production so /audit is not publicly readable".to_string(),
+            );
+        }
+
 
         // Numeric values with defaults
         let rate_limit_per_second_raw = get_env_or_default(
@@ -446,6 +459,7 @@ impl AppConfig {
             webhook_secret,
             metrics_token,
             write_api_token,
+            audit_token,
             cache_verification_ttl,
             shutdown_timeout_secs,
         })
@@ -465,6 +479,8 @@ mod tests {
             "STELLAR_HORIZON_URL",
             "STELLAR_NETWORK",
             "STELLAR_SECRET_KEY",
+            "STELLAR_ANCHOR_ACCOUNT",
+            "READ_ONLY",
             "REDIS_URL",
             "RATE_LIMIT_PER_SECOND",
             "RATE_LIMIT_BURST",
@@ -478,6 +494,7 @@ mod tests {
             "WEBHOOK_SECRET",
             "METRICS_TOKEN",
             "VERIFIER_API_TOKEN",
+            "AUDIT_API_TOKEN",
             "CACHE_VERIFICATION_TTL",
             "SHUTDOWN_TIMEOUT_SECS",
         ];

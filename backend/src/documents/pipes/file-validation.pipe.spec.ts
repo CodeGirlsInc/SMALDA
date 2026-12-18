@@ -1,10 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
-
-import { FileValidationPipe } from './file-validation.pipe';
-
-
 import { PDFDocument } from 'pdf-lib';
-import sharp = require('sharp');
+import sharp from 'sharp';
 import { FileValidationPipe } from './file-validation.pipe';
 
 function createFile(
@@ -48,6 +44,9 @@ async function createValidPng(): Promise<Buffer> {
     .toBuffer();
 }
 
+function createSvg(markup: string): Buffer {
+  return Buffer.from(markup, 'utf8');
+}
 
 describe('FileValidationPipe', () => {
   let pipe: FileValidationPipe;
@@ -56,38 +55,29 @@ describe('FileValidationPipe', () => {
     pipe = new FileValidationPipe();
   });
 
-
-  const createMockFile = (overrides: Partial<Express.Multer.File> = {}) =>
-    ({
-      size: 1024,
-      mimetype: 'application/pdf',
-      originalname: 'test.pdf',
-      ...overrides,
-    }) as Express.Multer.File;
-
-  it('should pass a valid file through', () => {
-    const file = createMockFile();
-    expect(pipe.transform(file)).toBe(file);
-  });
-
-  it('should throw if file is missing', () => {
-    expect(() => pipe.transform(null)).toThrow(BadRequestException);
-  });
-
-  it('should throw if file exceeds max size', () => {
-    const file = createMockFile({ size: 20 * 1024 * 1024 });
-    expect(() => pipe.transform(file)).toThrow(/File size exceeds/);
-  });
-
-  it('should throw for disallowed mime types', () => {
-    const file = createMockFile({ mimetype: 'text/plain' });
-    expect(() => pipe.transform(file)).toThrow(/Invalid file type/);
-
-  it('should accept a valid PDF by content', async () => {
+  it('should pass a valid PDF file through', async () => {
     const buffer = await createValidPdf();
-    const file = createFile(buffer, 'application/pdf', 'deed.pdf');
+    const file = createFile(buffer, 'application/pdf', 'test.pdf');
     const result = await pipe.transform(file);
     expect(result.mimetype).toBe('application/pdf');
+  });
+
+  it('should throw if file is missing', async () => {
+    await expect(pipe.transform(null as any)).rejects.toThrow(
+      BadRequestException,
+    );
+  });
+
+  it('should throw if file exceeds max size', async () => {
+    const buffer = Buffer.alloc(21 * 1024 * 1024, 0xff);
+    buffer[0] = 0x25;
+    buffer[1] = 0x50;
+    buffer[2] = 0x44;
+    buffer[3] = 0x46;
+    const file = createFile(buffer, 'application/pdf', 'huge.pdf');
+    await expect(pipe.transform(file)).rejects.toThrow(
+      /File exceeds maximum size/,
+    );
   });
 
   it('should accept a valid PNG by content', async () => {
@@ -97,6 +87,149 @@ describe('FileValidationPipe', () => {
     expect(result.mimetype).toBe('image/png');
   });
 
+  it('should accept a valid JPEG by content', async () => {
+    const buffer = await createValidJpeg();
+    const file = createFile(buffer, 'image/jpeg', 'photo.jpg');
+    const result = await pipe.transform(file);
+    expect(result.mimetype).toBe('image/jpeg');
+  });
+
+  it('should accept static SVG content and keep it as a bounded SVG', async () => {
+    const buffer = createSvg(`
+      <svg xmlns="http://www.w3.org/2000/svg" width="120" height="40" viewBox="0 0 120 40">
+        <title>Parcel A &amp; B</title>
+        <defs>
+          <linearGradient id="paint">
+            <stop offset="0" stop-color="#fff" />
+          </linearGradient>
+        </defs>
+        <path id="shape" d="M0 0 L120 40" fill="url(#paint)" stroke="#123456" stroke-width="2" />
+        <text aria-label="https://maps.example/Parcel"><textPath href="#shape">Parcel A</textPath></text>
+      </svg>
+    `);
+    const file = createFile(buffer, 'image/svg+xml', 'survey.svg');
+
+    const result = await pipe.transform(file);
+
+    expect(result.mimetype).toBe('image/svg+xml');
+    expect(result.buffer.toString('utf8')).toContain('<svg');
+    expect(result.size).toBe(result.buffer.length);
+  });
+
+  it.each<[string, RegExp]>([
+    ['<script>alert(1)</script>', /active or resource-bearing content/i],
+    ['<script />', /active or resource-bearing content/i],
+    ['<animate attributeName="href" values="javascript:alert(1)" />', /active or resource-bearing content/i],
+    ['<style>rect { fill: red }</style>', /active or resource-bearing content/i],
+    ['<foreignObject><div>html</div></foreignObject>', /active or resource-bearing content/i],
+    ['<image href="data:image/png;base64,AA==" />', /active or resource-bearing content/i],
+    ['<feImage href="https://attacker.example/pixel.png" />', /active or resource-bearing content/i],
+  ])('should reject active SVG element %s', async (element, expectedError) => {
+    const buffer = createSvg(
+      `<svg xmlns="http://www.w3.org/2000/svg">${element}</svg>`,
+    );
+    const file = createFile(buffer, 'image/svg+xml', 'active.svg');
+
+    await expect(pipe.transform(file)).rejects.toThrow(expectedError);
+  });
+
+  it.each([
+    '<rect width="1" height="1" onload="alert(1)" />',
+    '<rect width="1" height="1" style="fill:url(https://attacker.example/paint)" />',
+  ])('should reject active SVG attribute in %s', async (element) => {
+    const buffer = createSvg(
+      `<svg xmlns="http://www.w3.org/2000/svg">${element}</svg>`,
+    );
+    const file = createFile(buffer, 'image/svg+xml', 'active-attribute.svg');
+
+    await expect(pipe.transform(file)).rejects.toThrow(
+      /active or unsafe attributes/i,
+    );
+  });
+
+  it('should preserve inert descriptive attributes that contain URL-like text', async () => {
+    const buffer = createSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg"><text aria-label="url(https://maps.example/reference)" data-reference="url(https://maps.example/data)">Parcel</text></svg>',
+    );
+
+    const result = await pipe.transform(
+      createFile(buffer, 'image/svg+xml', 'descriptive.svg'),
+    );
+
+    expect(result.mimetype).toBe('image/svg+xml');
+  });
+
+  it.each([
+    '<rect fill="url(/**/https://attacker.example/paint)" />',
+    '<rect fill="u\\72l(https://attacker.example/paint)" />',
+  ])('should reject obfuscated external CSS URLs in %s', async (element) => {
+    const buffer = createSvg(
+      `<svg xmlns="http://www.w3.org/2000/svg">${element}</svg>`,
+    );
+
+    await expect(
+      pipe.transform(
+        createFile(buffer, 'image/svg+xml', 'external-css.svg'),
+      ),
+    ).rejects.toThrow(/external or embedded resource/i);
+  });
+
+  it('should reject unsupported elements and oversized tags before rasterization', async () => {
+    const unsupported = createSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg"><unknown /></svg>',
+    );
+    const oversized = createSvg(
+      `<svg xmlns="http://www.w3.org/2000/svg"><rect data-note="${'a'.repeat(64 * 1024)}" /></svg>`,
+    );
+
+    await expect(
+      pipe.transform(
+        createFile(unsupported, 'image/svg+xml', 'unknown.svg'),
+      ),
+    ).rejects.toThrow(/not supported/i);
+    await expect(
+      pipe.transform(
+        createFile(oversized, 'image/svg+xml', 'oversized.svg'),
+      ),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('should reject external SVG references', async () => {
+    const buffer = createSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg">' +
+        '<text><textPath href="https://attacker.example/path">Parcel</textPath></text>' +
+        '</svg>',
+    );
+    const file = createFile(buffer, 'image/svg+xml', 'external.svg');
+
+    await expect(pipe.transform(file)).rejects.toThrow(
+      /resource-bearing|external|embedded resource/i,
+    );
+  });
+
+  it('should reject data URLs in SVG attributes', async () => {
+    const buffer = createSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg">' +
+        '<text><textPath href="data:image/png;base64,AA==">Parcel</textPath></text>' +
+        '</svg>',
+    );
+    const file = createFile(buffer, 'image/svg+xml', 'data.svg');
+
+    await expect(pipe.transform(file)).rejects.toThrow(
+      /resource-bearing|external|embedded resource/i,
+    );
+  });
+
+  it('should reject SVG entities and external resources', async () => {
+    const buffer = createSvg(`
+      <!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
+      <svg xmlns="http://www.w3.org/2000/svg"><text>&xxe;</text></svg>
+    `);
+    const file = createFile(buffer, 'image/svg+xml', 'entity.svg');
+
+    await expect(pipe.transform(file)).rejects.toThrow(/unsafe XML content/i);
+  });
+
   it('should reject an executable renamed to .pdf', async () => {
     const buffer = Buffer.from('MZ\x90\x00');
     const file = createFile(buffer, 'application/pdf', 'malware.pdf');
@@ -104,7 +237,7 @@ describe('FileValidationPipe', () => {
   });
 
   it('should reject a zip archive by content regardless of extension', async () => {
-    const buffer = Buffer.from('PK\x03\x04');
+    const buffer = Buffer.from('PK\x03\x04test');
     const file = createFile(buffer, 'application/pdf', 'archive.pdf');
     await expect(pipe.transform(file)).rejects.toThrow(BadRequestException);
   });
@@ -138,6 +271,5 @@ describe('FileValidationPipe', () => {
     const result = await pipe.transform(file);
     expect(result.buffer.length).toBeGreaterThan(0);
     expect(result.mimetype).toBe('image/jpeg');
-
   });
 });

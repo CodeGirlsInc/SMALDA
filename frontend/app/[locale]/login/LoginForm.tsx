@@ -7,13 +7,15 @@ import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
 import { Link, useRouter } from "@/i18n/navigation";
 import { loginSchema, type LoginInput } from "@/lib/schemas/auth";
-import { ApiError, apiRequest } from "@/lib/api-client";
+import { API_V1_BASE, ApiError, apiRequest } from "@/lib/api-client";
 import {
   resolvePostLoginPath,
+  saveTwoFactorToken,
   storeSession,
-  type LoginResponse,
+  type LoginResult,
 } from "@/lib/auth-session";
 import { ErrorBanner } from "@/components/ErrorBanner";
+import { persistOAuthRedirect } from "@/lib/oauth-redirect";
 import {
   Button,
   Card,
@@ -23,8 +25,6 @@ import {
   CardTitle,
   Input,
 } from "@/components/ui";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
 
 function ResetSuccessToast({ message }: { message: string }) {
   const [visible, setVisible] = useState(true);
@@ -90,26 +90,39 @@ export function LoginForm() {
   });
 
   const target = resolvePostLoginPath(searchParams.get("redirect"));
+  const resumeId = searchParams.get("resume");
 
-  // OAuth is a full-page handoff to the backend, which redirects back with a
-  // token — so these are plain anchors, not locale-aware client-side links.
   const oauthHref = (provider: "google" | "github") =>
-    `${API_BASE}/api/auth/${provider}`;
+    `${API_V1_BASE}/auth/${provider}`;
 
   async function onSubmit(values: LoginInput) {
     setSubmitError(null);
     try {
-      const data = await apiRequest<LoginResponse>(
-        `${API_BASE}/api/auth/login`,
+      const data = await apiRequest<LoginResult>(
+        `${API_V1_BASE}/auth/login`,
         {
           method: "POST",
           body: values,
-          // Lets the backend set a session cookie too, for when the token
-          // stops living in localStorage.
           credentials: "include",
+          anonymous: true,
         },
       );
-      storeSession(data);
+      if ("requiresTwoFactor" in data) {
+        const saved = saveTwoFactorToken(data.twoFactorToken);
+        if (!saved.ok) {
+          setSubmitError({ kind: "api", messageKey: "errors.status.unknown" });
+          return;
+        }
+        const params = new URLSearchParams({ redirect: target });
+        if (resumeId) params.set("resume", resumeId);
+        router.replace(`/2fa/verify?${params.toString()}`);
+        return;
+      }
+      const stored = storeSession(data, resumeId ?? undefined);
+      if (!stored.ok) {
+        setSubmitError({ kind: "api", messageKey: "errors.status.unknown" });
+        return;
+      }
       // replace, so Back does not land the user on a login page they have
       // already passed through.
       router.replace(target);
@@ -226,10 +239,20 @@ export function LoginForm() {
 
         <div className="flex flex-col gap-2">
           <Button asChild variant="outline" className="w-full">
-            <a href={oauthHref("google")}>{t("continueWithGoogle")}</a>
+            <a
+              href={oauthHref("google")}
+              onClick={() => persistOAuthRedirect(target)}
+            >
+              {t("continueWithGoogle")}
+            </a>
           </Button>
           <Button asChild variant="outline" className="w-full">
-            <a href={oauthHref("github")}>{t("continueWithGithub")}</a>
+            <a
+              href={oauthHref("github")}
+              onClick={() => persistOAuthRedirect(target)}
+            >
+              {t("continueWithGithub")}
+            </a>
           </Button>
         </div>
 

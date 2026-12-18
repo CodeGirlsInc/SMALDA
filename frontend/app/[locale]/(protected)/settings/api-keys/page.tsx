@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { ApiError, request } from "@/lib/api-client";
+import { apiUrl } from "@/lib/api-config";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -12,23 +14,38 @@ interface ApiKey {
   prefix: string; // e.g. "sk_live_abc1..."
   createdAt: string;
   lastUsedAt: string | null;
+  scopes: string[];
+  expiresAt: string | null;
   status: "active" | "revoked";
+}
+
+/**
+ * Keep only the fields the page renders. The list endpoint must never leak
+ * `keyHash` / `userId`, and even if it does they are dropped here and never
+ * reach the DOM. `status` is derived: the backend only lists active keys.
+ */
+function toApiKey(raw: Partial<ApiKey> & { revokedAt?: string | null }): ApiKey {
+  return {
+    id: raw.id ?? "",
+    name: raw.name ?? "",
+    prefix: raw.prefix ?? "",
+    createdAt: raw.createdAt ?? new Date().toISOString(),
+    lastUsedAt: raw.lastUsedAt ?? null,
+    scopes: Array.isArray(raw.scopes) ? raw.scopes : [],
+    expiresAt: raw.expiresAt ?? null,
+    status: raw.status ?? (raw.revokedAt ? "revoked" : "active"),
+  };
+}
+
+interface CreatedApiKeyResponse extends Partial<ApiKey> {
+  key?: string;
+  record?: ApiKey;
+  data?: CreatedApiKeyResponse;
 }
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
-
-function getAuthHeaders(): HeadersInit {
-  const token =
-    typeof window !== "undefined" ? localStorage.getItem("auth-token") : null;
-  return {
-    "Content-Type": "application/json",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  };
-}
 
 /** Cross-browser clipboard copy with execCommand fallback. */
 async function copyToClipboard(text: string): Promise<void> {
@@ -133,10 +150,13 @@ function NewKeyReveal({ keyValue, onDismiss }: NewKeyRevealProps) {
 
   return (
     <div
-      role="alert"
-      className="rounded-lg border border-yellow-300 bg-yellow-50 p-4 space-y-3"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="new-key-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
     >
-      <p className="text-sm font-semibold text-yellow-800">
+    <div className="w-full max-w-lg rounded-lg border border-yellow-300 bg-yellow-50 p-4 space-y-3 shadow-xl">
+      <p id="new-key-title" className="text-sm font-semibold text-yellow-800">
         ⚠ Copy your API key now — it will not be shown again.
       </p>
       <div className="flex items-center gap-2">
@@ -162,6 +182,7 @@ function NewKeyReveal({ keyValue, onDismiss }: NewKeyRevealProps) {
       >
         I have copied my key — dismiss
       </button>
+    </div>
     </div>
   );
 }
@@ -240,14 +261,13 @@ export default function ApiKeysPage() {
   useEffect(() => {
     async function fetchKeys() {
       try {
-        const res = await fetch(`${API_BASE}/api/users/me/api-keys`, {
-          headers: getAuthHeaders(),
-        });
-        if (!res.ok) throw new Error(`Failed to load keys: ${res.status}`);
-        const json = await res.json();
-        setKeys(json.data ?? []);
-      } catch (err: unknown) {
-        setLoadError(err instanceof Error ? err.message : "Failed to load API keys");
+        const json = await request<ApiKey[] | { data?: ApiKey[] }>(
+          apiUrl("/users/me/api-keys"),
+        );
+        const rows = Array.isArray(json) ? json : json.data ?? [];
+        setKeys(rows.map(toApiKey));
+      } catch {
+        setLoadError("Failed to load API keys. Please try again.");
       } finally {
         setLoading(false);
       }
@@ -261,23 +281,28 @@ export default function ApiKeysPage() {
     setGenerating(true);
     setGenerateError(null);
     try {
-      const res = await fetch(`${API_BASE}/api/users/me/api-keys`, {
+      const json = await request<CreatedApiKeyResponse | null>(apiUrl("/users/me/api-keys"), {
         method: "POST",
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ name }),
+        body: { name },
       });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body?.message ?? `Request failed: ${res.status}`);
-      }
-      const json = await res.json();
+      const created = json?.data ?? json ?? {};
+      const record: ApiKey = toApiKey({
+        ...(created.record ?? created),
+        name: created.record?.name ?? created.name ?? name,
+        lastUsedAt: null,
+        status: "active",
+      });
       // The full key is only returned on creation
-      setNewKeyValue(json.data?.key ?? "");
+      setNewKeyValue(created.key ?? "");
       // Add the redacted entry to the table
-      setKeys((prev) => [json.data?.record ?? { ...json.data, status: "active" }, ...prev]);
+      setKeys((prev) => [record, ...prev]);
       setShowGenerate(false);
     } catch (err: unknown) {
-      setGenerateError(err instanceof Error ? err.message : "Failed to generate key");
+      setGenerateError(
+        err instanceof ApiError && err.backendMessage
+          ? err.backendMessage
+          : "Failed to generate key. Please try again.",
+      );
     } finally {
       setGenerating(false);
     }
@@ -289,11 +314,9 @@ export default function ApiKeysPage() {
     if (!revokeTarget) return;
     setRevoking(true);
     try {
-      const res = await fetch(
-        `${API_BASE}/api/users/me/api-keys/${revokeTarget.id}`,
-        { method: "DELETE", headers: getAuthHeaders() }
-      );
-      if (!res.ok) throw new Error(`Revoke failed: ${res.status}`);
+      await request(apiUrl(`/users/me/api-keys/${revokeTarget.id}`), {
+        method: "DELETE",
+      });
       setKeys((prev) =>
         prev.map((k) =>
           k.id === revokeTarget.id ? { ...k, status: "revoked" as const } : k
@@ -384,7 +407,9 @@ export default function ApiKeysPage() {
                 <tr>
                   <th scope="col" className="px-4 py-3 text-left font-medium text-gray-600">Name</th>
                   <th scope="col" className="px-4 py-3 text-left font-medium text-gray-600">Key</th>
+                  <th scope="col" className="px-4 py-3 text-left font-medium text-gray-600">Scopes</th>
                   <th scope="col" className="px-4 py-3 text-left font-medium text-gray-600">Created</th>
+                  <th scope="col" className="px-4 py-3 text-left font-medium text-gray-600">Expires</th>
                   <th scope="col" className="px-4 py-3 text-left font-medium text-gray-600">Last used</th>
                   <th scope="col" className="px-4 py-3 text-left font-medium text-gray-600">Status</th>
                   <th scope="col" className="px-4 py-3" />
@@ -395,8 +420,16 @@ export default function ApiKeysPage() {
                   <tr key={key.id}>
                     <td className="px-4 py-3 font-medium text-gray-900">{key.name}</td>
                     <td className="px-4 py-3 font-mono text-gray-600 text-xs">{key.prefix}</td>
+                    <td className="px-4 py-3 text-xs text-gray-600">
+                      {key.scopes.length ? key.scopes.join(", ") : "—"}
+                    </td>
                     <td className="px-4 py-3 text-gray-600 whitespace-nowrap">
                       {new Date(key.createdAt).toLocaleDateString()}
+                    </td>
+                    <td className="px-4 py-3 text-gray-500 whitespace-nowrap">
+                      {key.expiresAt
+                        ? new Date(key.expiresAt).toLocaleDateString()
+                        : "Never"}
                     </td>
                     <td className="px-4 py-3 text-gray-500 whitespace-nowrap">
                       {key.lastUsedAt

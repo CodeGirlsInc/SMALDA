@@ -28,8 +28,15 @@ fn test_state(horizon_url: &str) -> AppState {
         metrics: Arc::new(MetricsRegistry::new()),
         stellar_secret_key: SECRET.to_string(),
         rate_limiter: build_rate_limiter(100, 100),
+        submit_rate_limiter: build_rate_limiter(100, 100),
         webhook_urls: Vec::new(),
         webhook_secret: None,
+        metrics_token: None,
+        write_api_token: None,
+        audit_token: None,
+        stellar_anchor_account: None,
+        read_only: false,
+        cache_verification_ttl: 3600,
     }
 }
 
@@ -59,11 +66,38 @@ async fn revoke_with_invalid_hash_returns_400() {
 
 #[tokio::test]
 async fn revoke_unanchored_hash_returns_404() {
-    let server = TestServer::new(app(test_state("https://horizon-testnet.stellar.org"))).unwrap();
+    // Unreachable Horizon: the chain fallback (#1671) finds no anchor either.
+    let server = TestServer::new(app(test_state("http://127.0.0.1:1"))).unwrap();
 
     let response = server.post("/revoke").json(&revoke_body(&valid_hash())).await;
 
     assert_eq!(response.status_code(), 404);
+}
+
+#[tokio::test]
+async fn revoke_already_revoked_hash_returns_409() {
+    let state = test_state("https://horizon-testnet.stellar.org");
+    state
+        .cache
+        .set(
+            &format!("stellar:verify:{}", valid_hash()),
+            &VerifyResponse {
+                verified: true,
+                transaction_id: Some("txhash".to_string()),
+                timestamp: Some(1),
+                cached: false,
+                revoked: Some(true),
+                revoked_at: Some(2),
+            },
+            3600,
+        )
+        .await
+        .unwrap();
+    let server = TestServer::new(app(state)).unwrap();
+
+    let response = server.post("/revoke").json(&revoke_body(&valid_hash())).await;
+    assert_eq!(response.status_code(), 409);
+    assert!(response.text().contains("already revoked"));
 }
 
 #[tokio::test]

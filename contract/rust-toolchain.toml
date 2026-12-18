@@ -1,4 +1,6 @@
+# The only toolchain pin. Transitive crates (rand_core 0.10, clap 4.6, time 0.3.5x)
+# need edition2024 support, so this cannot drop back to 1.82.
 [toolchain]
-channel = "1.82.0"
+channel = "1.89.0"
 components = ["rustfmt", "clippy"]
 profile = "minimal"

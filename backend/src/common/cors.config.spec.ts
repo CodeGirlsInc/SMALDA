@@ -1,5 +1,7 @@
 
 import { CorsOptions } from '@nestjs/common/interfaces/external/cors-options.interface';
+import { ConfigService } from '@nestjs/config';
+import { buildCorsOptions, getFrontendUrl } from './cors.config';
 
 type OriginCallback = (
   origin: string | undefined,
@@ -42,9 +44,9 @@ describe('CORS configuration', () => {
   it('should enable credentials by default', () => {
     const config = createConfig();
     expect(config.credentials).toBe(true);
+  });
+});
 
-import { ConfigService } from '@nestjs/config';
-import { buildCorsOptions, getFrontendUrl } from './cors.config';
 
 describe('buildCorsOptions', () => {
   function createConfigService(values: Record<string, string>): ConfigService {
@@ -56,12 +58,12 @@ describe('buildCorsOptions', () => {
   it('should allow the configured origin in development', (done) => {
     const config = createConfigService({
       NODE_ENV: 'development',
-      FRONTEND_URL: 'http://localhost:3001',
+      FRONTEND_URL: 'http://localhost:3000',
     });
     const { corsOptions } = buildCorsOptions(config);
 
     (corsOptions.origin as Function)(
-      'http://localhost:3001',
+      'http://localhost:3000',
       (err: Error | null, allow?: boolean) => {
         expect(err).toBeNull();
         expect(allow).toBe(true);
@@ -116,7 +118,7 @@ describe('buildCorsOptions', () => {
     const { corsOptions } = buildCorsOptions(config);
 
     (corsOptions.origin as Function)(
-      'http://localhost:3001',
+      'http://localhost:3000',
       (err: Error | null, allow?: boolean) => {
         expect(err).toBeNull();
         expect(allow).toBe(true);
@@ -128,7 +130,7 @@ describe('buildCorsOptions', () => {
   it('should restrict methods and headers', () => {
     const config = createConfigService({
       NODE_ENV: 'development',
-      FRONTEND_URL: 'http://localhost:3001',
+      FRONTEND_URL: 'http://localhost:3000',
     });
     const { corsOptions } = buildCorsOptions(config);
 
@@ -156,7 +158,7 @@ describe('getFrontendUrl', () => {
 
   it('returns fallback when nothing is configured', () => {
     const config = createConfigService({});
-    expect(getFrontendUrl(config)).toBe('http://localhost:3001');
+    expect(getFrontendUrl(config)).toBe('http://localhost:3000');
 
   });
 });
