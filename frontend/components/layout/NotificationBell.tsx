@@ -6,9 +6,6 @@ import { Link } from "@/i18n/navigation";
 import { apiUrl } from "@/lib/api-config";
 import { request } from "@/lib/api-client";
 
-const WS_BASE = (
-  process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:3001"
-).replace(/^http/, "ws");
 const NOTIFICATION_POLL_MS = 60_000;
 
 function notificationsEnabled(): boolean {
@@ -138,27 +135,6 @@ function NotificationBellContent() {
     }, NOTIFICATION_POLL_MS);
 
     return () => clearInterval(interval);
-  }, [fetchNotifications]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-
-    const ws = new WebSocket(`${WS_BASE}/notifications`);
-
-    ws.onmessage = (event) => {
-      try {
-        const payload = JSON.parse(event.data);
-        if (payload?.type === "documentStatus") {
-          fetchNotifications();
-        }
-      } catch {
-        // ignore malformed messages
-      }
-    };
-
-    ws.onerror = () => ws.close();
-
-    return () => ws.close();
   }, [fetchNotifications]);
 
   useEffect(() => {
