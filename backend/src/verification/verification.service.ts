@@ -6,7 +6,6 @@ import {
   VerificationRecord,
   VerificationStatus,
 } from './entities/verification-record.entity';
-import { CONFIRMED_VERIFICATION_INDEX_SQL, shouldSkipAnchor, anchorOnce } from './anchor-guard.util';
 import { DocumentsGateway } from '../documents/documents.gateway';
 import { VerificationCacheService } from './verification-cache.service';
 
@@ -35,7 +34,20 @@ export class VerificationService {
       }
     }
 
-    const record = await this.verificationRepository.save(payload);
+    let record: VerificationRecord;
+    try {
+      record = await this.verificationRepository.save(
+        this.verificationRepository.create(payload),
+      );
+    } catch (error) {
+      // Lost a race on UQ_VERIFICATION_CONFIRMED_DOCUMENT.
+      if ((error as { code?: string })?.code === '23505') {
+        throw new ConflictException(
+          'Document already has an active verification record',
+        );
+      }
+      throw error;
+    }
     this.verificationCache.invalidateByDocument(record.documentId);
     this.documentsGateway.notifyVerificationStatusChanged(
       record.documentId,
@@ -73,28 +85,5 @@ export class VerificationService {
       );
     }
     return record;
-  }
-
-  async anchorIfUnique(documentId: string, submit: () => Promise<string>): Promise<string | null> {
-    return anchorOnce(
-      async (): Promise<{ status: string; stellarTxHash?: string | null } | null> => {
-        const existing = await this.verificationRepository.findOne({
-          where: { documentId },
-          order: { createdAt: 'DESC' },
-        });
-        return existing
-          ? { status: existing.status, stellarTxHash: existing.stellarTxHash }
-          : null;
-      },
-      submit,
-      async (txHash: string): Promise<void> => {
-        await this.create({
-          documentId,
-          stellarTxHash: txHash,
-          status: VerificationStatus.CONFIRMED,
-          anchoredAt: new Date(),
-        });
-      },
-    );
   }
 }

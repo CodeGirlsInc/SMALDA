@@ -53,6 +53,8 @@ describe('DocumentProcessor', () => {
 
   const mockVerificationService = {
     create: jest.fn(),
+    findLatestByDocument: jest.fn(),
+    updateStatus: jest.fn(),
   };
 
   const mockDocumentsGateway = {
@@ -131,7 +133,7 @@ describe('DocumentProcessor', () => {
       const document = {
         id: 'doc-1',
         fileHash: 'hash-123',
-        status: DocumentStatus.VERIFIED,
+        status: DocumentStatus.ANALYZED,
       };
 
       mockDocumentsService.findById.mockResolvedValue(document as any);
@@ -140,6 +142,11 @@ describe('DocumentProcessor', () => {
         ledger: 123,
       });
       mockStellarService.verifyHash.mockResolvedValue(true);
+      mockVerificationService.findLatestByDocument.mockResolvedValue(null);
+      mockVerificationService.create.mockResolvedValue({
+        id: 'vr-1',
+        stellarLedger: 123,
+      });
 
       // Directly call the processor function passed to the Worker mock
       const worker = (processor as any).worker;
@@ -147,7 +154,55 @@ describe('DocumentProcessor', () => {
 
       expect(stellarService.anchorHash).toHaveBeenCalledWith('hash-123');
       expect(verificationService.create).toHaveBeenCalled();
+      expect(mockVerificationService.updateStatus).toHaveBeenCalledWith(
+        'vr-1',
+        'confirmed',
+      );
+      expect(mockDocumentsService.updateStatus).toHaveBeenCalledWith(
+        'doc-1',
+        DocumentStatus.VERIFIED,
+      );
       expect(mockMetricsService.incVerificationsTotal).toHaveBeenCalled();
+    });
+
+    it('should not submit a second transaction when a retry finds a pending record', async () => {
+      mockDocumentsService.findById.mockResolvedValue({
+        id: 'doc-1',
+        fileHash: 'hash-123',
+        status: DocumentStatus.ANALYZED,
+      } as any);
+      mockVerificationService.findLatestByDocument.mockResolvedValue({
+        id: 'vr-1',
+        status: 'pending',
+        stellarLedger: 123,
+      });
+      mockStellarService.verifyHash.mockResolvedValue(true);
+
+      await (processor as any).worker.processor({
+        name: 'anchor',
+        data: { documentId: 'doc-1' },
+      });
+
+      expect(mockStellarService.anchorHash).not.toHaveBeenCalled();
+      expect(mockDocumentsService.updateStatus).toHaveBeenCalledWith(
+        'doc-1',
+        DocumentStatus.VERIFIED,
+      );
+    });
+
+    it('should not anchor a document revoked while the job was queued', async () => {
+      mockDocumentsService.findById.mockResolvedValue({
+        id: 'doc-1',
+        status: DocumentStatus.REVOKED,
+      } as any);
+
+      await (processor as any).worker.processor({
+        name: 'anchor',
+        data: { documentId: 'doc-1' },
+      });
+
+      expect(mockStellarService.anchorHash).not.toHaveBeenCalled();
+      expect(mockDocumentsService.updateStatus).not.toHaveBeenCalled();
     });
   });
 

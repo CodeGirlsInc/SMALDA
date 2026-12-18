@@ -12,7 +12,7 @@ export class AddConfirmedVerificationPartialIndex1763700000000
       'ALTER TABLE "verification_records" DROP CONSTRAINT IF EXISTS "UQ_VERIFICATION_ACTIVE_DOCUMENT"',
     );
     await queryRunner.query(
-      'CREATE UNIQUE INDEX IF NOT EXISTS "UQ_VERIFICATION_CONFIRMED_DOCUMENT" ON "verification_records" ("document_id") WHERE "status" = \'CONFIRMED\'',
+      'CREATE UNIQUE INDEX IF NOT EXISTS "UQ_VERIFICATION_CONFIRMED_DOCUMENT" ON "verification_records" ("document_id") WHERE "status" = \'confirmed\'',
     );
   }
 
@@ -21,7 +21,7 @@ export class AddConfirmedVerificationPartialIndex1763700000000
       'DROP INDEX IF EXISTS "UQ_VERIFICATION_CONFIRMED_DOCUMENT"',
     );
     await queryRunner.query(
-      'CREATE UNIQUE INDEX "UQ_VERIFICATION_ACTIVE_DOCUMENT" ON "verification_records" ("document_id", "status")',
+      'ALTER TABLE "verification_records" ADD CONSTRAINT "UQ_VERIFICATION_ACTIVE_DOCUMENT" UNIQUE ("document_id", "status")',
     );
   }
 }

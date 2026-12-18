@@ -39,20 +39,28 @@ export class QueueService implements OnModuleDestroy {
     return this.queue;
   }
 
+  // Deduplicated per document while a job is waiting or active (#1756). A fixed
+  // jobId would also block retries for as long as a failed job is retained.
   async enqueueAnalyze(documentId: string, requestId?: string) {
-    const jobId = `analyze:${documentId}`;
     this.logger.debug(
       `Queueing analyze job for document ${documentId} (request ${requestId ?? 'none'})`,
     );
-    return this.queue.add('analyze', { documentId, requestId }, { jobId });
+    return this.queue.add(
+      'analyze',
+      { documentId, requestId },
+      { deduplication: { id: `analyze-${documentId}` } },
+    );
   }
 
   async enqueueAnchor(documentId: string, requestId?: string) {
-    const jobId = `anchor:${documentId}`;
     this.logger.debug(
       `Queueing anchor job for document ${documentId} (request ${requestId ?? 'none'})`,
     );
-    return this.queue.add('anchor', { documentId, requestId }, { jobId });
+    return this.queue.add(
+      'anchor',
+      { documentId, requestId },
+      { deduplication: { id: `anchor-${documentId}` } },
+    );
   }
 
   async onModuleDestroy(): Promise<void> {
