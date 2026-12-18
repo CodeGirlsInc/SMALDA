@@ -1,5 +1,7 @@
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { NextIntlClientProvider } from "next-intl";
+import messages from "@/messages/en.json";
 import ReportsPage from "@/app/[locale]/(protected)/reports/page";
 
 const originalFetch = globalThis.fetch;
@@ -15,6 +17,14 @@ function response(body: unknown, status = 200, headers?: Record<string, string>)
       get: (name: string) => headers?.[name] ?? null,
     },
   } as unknown as Response;
+}
+
+function renderPage() {
+  return render(
+    <NextIntlClientProvider locale="en" messages={messages}>
+      <ReportsPage />
+    </NextIntlClientProvider>,
+  );
 }
 
 beforeEach(() => {
@@ -40,7 +50,7 @@ afterEach(() => {
 describe("ReportsPage export buttons", () => {
   it("calls the versioned, credentialed excel export endpoint and shows a clear error instead of a silent fallback", async () => {
     mockFetch.mockResolvedValue(response([]));
-    render(<ReportsPage />);
+    renderPage();
     await waitFor(() => expect(mockFetch).toHaveBeenCalled());
 
     mockFetch.mockResolvedValueOnce(response({ message: "not implemented" }, 404));
@@ -61,7 +71,7 @@ describe("ReportsPage export buttons", () => {
 
   it("calls the versioned, credentialed PDF export endpoint and shows a clear error instead of a fake PDF", async () => {
     mockFetch.mockResolvedValue(response([]));
-    render(<ReportsPage />);
+    renderPage();
     await waitFor(() => expect(mockFetch).toHaveBeenCalled());
 
     mockFetch.mockResolvedValueOnce(response({ message: "not implemented" }, 404));
