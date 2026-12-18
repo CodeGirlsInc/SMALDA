@@ -64,8 +64,8 @@ export class MailService {
   }
 
   async sendVerificationEmail(to: string, token: string): Promise<void> {
-    const appUrl = this.configService.get<string>('APP_URL') || 'http://localhost:3001';
-    const verificationUrl = `${appUrl}/api/v1/auth/verify-email?token=${encodeURIComponent(token)}`;
+    const frontendUrl = this.configService.get<string>('FRONTEND_URL') || 'http://localhost:3000';
+    const verificationUrl = `${frontendUrl}/verify-email?token=${encodeURIComponent(token)}`;
 
     await this.sendMail({
       to,

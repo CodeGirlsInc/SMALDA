@@ -254,6 +254,8 @@ export class AuthService {
       { userId },
       { revokedAt: new Date() },
     );
+    // Invalidate all access tokens for this user by revoking their JTIs
+    await this.invalidateUserAccessTokens(userId);
 
     return { message: 'Password changed. Please sign in again.' };
   }
@@ -455,14 +457,17 @@ export class AuthService {
     const user = await this.usersService.findByEmail(email);
     if (!user) return;
     const token = Buffer.from(email).toString('base64');
-    // Send reset email with token
+    await this.mailService.sendVerificationEmail(user.email, token);
   }
 
   async resetPassword(token: string, password: string) {
     const email = Buffer.from(token, 'base64').toString('utf-8');
     const user = await this.usersService.findByEmail(email);
     if (!user) throw new NotFoundException('Invalid token');
-    const hashed = await bcrypt.hash(password, 10);
+    const hashed = await bcrypt.hash(password, 12);
     await this.usersService.update(user.id, { passwordHash: hashed });
+    // Revoke all sessions and invalidate access tokens on password reset
+    await this.sessionsRepository.update({ userId: user.id }, { revokedAt: new Date() });
+    await this.invalidateUserAccessTokens(user.id);
   }
 }
