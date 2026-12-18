@@ -3,6 +3,7 @@ import { apiContracts } from "@/lib/api-contracts";
 
 const registerContract = apiContracts.register;
 const loginContract = apiContracts.login;
+export const PASSWORD_MIN_LENGTH = registerContract.password.minLength;
 
 function contractEmailSchema(format: string, message: string) {
   if (format !== "email") {
@@ -19,7 +20,7 @@ function contractEmailSchema(format: string, message: string) {
 export const passwordPolicy = z
   .string()
   .min(1, { message: "errors.password.required" })
-  .min(registerContract.password.minLength, {
+  .min(PASSWORD_MIN_LENGTH, {
     message: "auth.register.errors.passwordMin",
   })
   .regex(/[A-Z]/, { message: "auth.register.errors.passwordUppercase" })
