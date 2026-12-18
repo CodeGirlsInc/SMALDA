@@ -110,12 +110,34 @@ async fn enforce_rate_limit(
     ) {
         return next.run(req).await;
     }
-    let limiter = if path == "/submit" || path == "/v1/submit" {
+    // Writes have their own tier so public verify traffic cannot block them (#1675).
+    let limiter = if matches!(
+        path.strip_prefix("/v1").unwrap_or(path),
+        "/submit" | "/revoke" | "/transfer"
+    ) {
         &state.submit_rate_limiter
     } else {
         &state.rate_limiter
     };
-    if let Err(retry_after_secs) = limiter.check() {
+    let remote = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|info| info.0.ip());
+    // Only a token that matches the configured credential gets its own bucket;
+    // otherwise a caller could dodge the quota by sending a new token each time.
+    let token = req
+        .headers()
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .filter(|token| {
+            state
+                .write_api_token
+                .as_deref()
+                .is_some_and(|expected| constant_time_eq(token.as_bytes(), expected.as_bytes()))
+        });
+    let client_key = rate_limit::client_key_from_headers(req.headers(), remote, token);
+    if let Err(retry_after_secs) = limiter.check_key(&client_key) {
         // Without this header a client has to guess: fixed sleeps either waste
         // the quota or retry straight into another rejection.
         return (
@@ -232,9 +254,9 @@ pub struct AppState {
     pub cache: Arc<CacheBackend>,
     pub metrics: Arc<MetricsRegistry>,
     pub stellar_secret_key: String,
-    /// Process-wide limiter for verification and other non-submit routes.
+    /// Per-client limiter for verification and other non-write routes.
     pub rate_limiter: std::sync::Arc<rate_limit::RateLimitPolicy>,
-    /// Lower independent process-wide quota for document submissions.
+    /// Lower independent per-client quota for `/submit`, `/revoke` and `/transfer`.
     pub submit_rate_limiter: std::sync::Arc<rate_limit::RateLimitPolicy>,
     /// Comma-separated webhook URLs parsed from `WEBHOOK_URLS` (CT-38).
     pub webhook_urls: Vec<String>,
