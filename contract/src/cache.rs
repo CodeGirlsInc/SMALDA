@@ -3,7 +3,7 @@ use redis::{aio::ConnectionManager, AsyncCommands};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 use tracing::warn;
 
@@ -242,8 +242,14 @@ impl RedisCache {
 }
 
 #[derive(Clone)]
+struct CacheEntry {
+    value: String,
+    expires_at: Option<Instant>,
+}
+
+#[derive(Clone)]
 pub struct InMemoryCache {
-    store: Arc<RwLock<HashMap<String, String>>>,
+    store: Arc<RwLock<HashMap<String, CacheEntry>>>,
 }
 
 impl Default for InMemoryCache {
@@ -266,13 +272,33 @@ impl InMemoryCache {
     async fn close(&self) {}
 
     async fn get_raw(&self, key: &str) -> Result<Option<String>> {
-        let store = self.store.read().await;
-        Ok(store.get(key).cloned())
+        let mut store = self.store.write().await;
+        if let Some(entry) = store.get(key) {
+            if let Some(expires_at) = entry.expires_at {
+                if Instant::now() >= expires_at {
+                    store.remove(key);
+                    return Ok(None);
+                }
+            }
+            return Ok(Some(entry.value.clone()));
+        }
+        Ok(None)
     }
 
-    async fn set_raw(&self, key: &str, key_val: &str, _ttl: u64) -> Result<()> {
+    async fn set_raw(&self, key: &str, key_val: &str, ttl: u64) -> Result<()> {
         let mut store = self.store.write().await;
-        store.insert(key.to_string(), key_val.to_string());
+        let expires_at = if ttl == 0 {
+            None
+        } else {
+            Some(Instant::now() + Duration::from_secs(ttl))
+        };
+        store.insert(
+            key.to_string(),
+            CacheEntry {
+                value: key_val.to_string(),
+                expires_at,
+            },
+        );
         Ok(())
     }
 
@@ -324,6 +350,15 @@ mod tests {
         cache.set("key1", &"value".to_string(), 3600).await.unwrap();
         cache.delete("key1").await.unwrap();
         let result: Option<String> = cache.get("key1").await.unwrap();
+        assert_eq!(result, None);
+    }
+
+    #[tokio::test]
+    async fn test_entry_expires_after_ttl() {
+        let cache = CacheBackend::InMemory(InMemoryCache::new());
+        cache.set_raw("k", "v", 1).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        let result = cache.get_raw("k").await.unwrap();
         assert_eq!(result, None);
     }
 
