@@ -7,6 +7,7 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { Worker } from 'bullmq';
+import { existsSync, readFileSync } from 'node:fs';
 
 import { DocumentsService } from '../documents/documents.service';
 import { DocumentsGateway } from '../documents/documents.gateway';
@@ -26,10 +27,12 @@ import {
   runWithCorrelationId,
 } from '../common/correlation/correlation-id.storage';
 
+const WORKER_ENABLED = process.env.QUEUE_WORKER_ENABLED !== 'false';
+
 @Injectable()
 export class DocumentProcessor implements OnModuleDestroy {
   private readonly logger = new Logger(DocumentProcessor.name);
-  private readonly worker: Worker;
+  private readonly worker: Worker | undefined;
 
   constructor(
     private readonly queueService: QueueService,
@@ -43,6 +46,12 @@ export class DocumentProcessor implements OnModuleDestroy {
     private readonly metricsService: MetricsService,
     @Optional() private readonly notificationsService?: NotificationsService,
   ) {
+    if (!WORKER_ENABLED) {
+      this.logger.log('Document worker disabled via QUEUE_WORKER_ENABLED env var');
+      this.worker = undefined;
+      return;
+    }
+
     const connection = this.queueService.getConnectionOptions();
     this.worker = new Worker(
       this.queueService.queueName,
@@ -68,6 +77,7 @@ export class DocumentProcessor implements OnModuleDestroy {
     );
 
     this.worker.on('failed', (job, err) => {
+      if (!this.worker) return;
       const data = (job?.data as DocumentJobData) ?? { documentId: 'unknown' };
       const requestId = data.requestId || 'unknown';
       this.logger.error(
@@ -122,6 +132,19 @@ export class DocumentProcessor implements OnModuleDestroy {
       return;
     }
 
+    // Only process documents that are in analyzable states
+    const analyzableStatuses = [
+      DocumentStatus.PENDING,
+      DocumentStatus.ANALYZING,
+      DocumentStatus.FLAGGED,
+    ];
+    if (!analyzableStatuses.includes(document.status)) {
+      this.logger.warn(
+        `Document ${documentId} status "${document.status}" cannot be re-analyzed. Allowed statuses: ${analyzableStatuses.join(', ')}`,
+      );
+      return;
+    }
+
     const prevStatus = document.status;
 
     if (prevStatus === DocumentStatus.PENDING) {
@@ -142,7 +165,8 @@ export class DocumentProcessor implements OnModuleDestroy {
     if (result.score >= getRiskThresholds().medium) {
       newStatus = DocumentStatus.FLAGGED;
     } else {
-      newStatus = DocumentStatus.VERIFIED;
+      // Only mark as ANALYZED/LOW_RISK - VERIFIED requires Stellar anchoring
+      newStatus = DocumentStatus.ANALYZED;
     }
 
     await this.documentsService.updateStatus(documentId, newStatus);
@@ -239,6 +263,7 @@ export class DocumentProcessor implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
+    if (!this.worker) return;
     await this.worker?.close();
   }
 }

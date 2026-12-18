@@ -14,6 +14,7 @@ export enum DocumentStatus {
   ANALYZING = 'analyzing',
   VERIFIED = 'verified',
   FLAGGED = 'flagged',
+  REVOKED = 'revoked',
   REJECTED = 'rejected',
   FAILED_ANALYSIS = 'failed_analysis',
 }

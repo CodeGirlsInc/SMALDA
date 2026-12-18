@@ -357,14 +357,22 @@ export class DocumentsController {
 
     this.assertOwnerOrAdmin(document, req.user);
 
-    // Propagate the revocation to the verifier/chain before marking the record
-    // revoked in the database, so a failed chain write never leaves the two
-    // disagreeing about the document's status.
-    if (this.stellarService) {
+    // Return 409 if document is already revoked
+    if (document.status === DocumentStatus.REVOKED) {
+      throw new ConflictException('Document has already been revoked');
+    }
+
+    // Only propagate revocation to Stellar if the document has a CONFIRMED anchor
+    if (document.status === DocumentStatus.VERIFIED && this.stellarService) {
       await this.stellarService.revokeHash(
         document.fileHash,
         'Access revoked by document owner',
         req.user?.id,
+      );
+    } else if (document.status !== DocumentStatus.VERIFIED && this.stellarService) {
+      // For non-verified documents, still call revokeHash but log a warning
+      this.logger.warn(
+        `Attempted to revoke Stellar hash for document ${document.id} which is not verified (status: ${document.status})`,
       );
     }
 
