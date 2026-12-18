@@ -51,7 +51,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Startup configuration summary (redacting secrets)
     info!(
-        "Configuration: port={}, stellar_horizon_url={}, redis_url={}, rate_limit_per_second={}, rate_limit_burst={}, submit_rate_limit_per_second={}, submit_rate_limit_burst={}, stellar_max_retries={}, stellar_base_fee={}, log_level={}, webhook_urls={:?}, stellar_secret_key=[REDACTED], webhook_secret=[REDACTED], cache_verification_ttl={}, shutdown_timeout_secs={}",
+        "Configuration: port={}, stellar_horizon_url={}, redis_url={}, rate_limit_per_second={}, rate_limit_burst={}, submit_rate_limit_per_second={}, submit_rate_limit_burst={}, stellar_max_retries={}, stellar_base_fee={}, log_level={}, webhook_urls={:?}, stellar_secret_key=[REDACTED], webhook_secret=[REDACTED], cache_verification_ttl={}, shutdown_timeout_secs={}, read_only={}",
         config.port,
         config.stellar_horizon_url,
         redact_url(&config.redis_url),
@@ -65,12 +65,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         config.webhook_urls.iter().map(|u| redact_url(u)).collect::<Vec<_>>(),
         config.cache_verification_ttl,
         config.shutdown_timeout_secs,
+        config.read_only,
     );
 
     // Initialize components
     let stellar_url = config.stellar_horizon_url.clone();
     let redis_url = config.redis_url.clone();
-    let stellar = Arc::new(StellarClient::new(&stellar_url).with_base_fee(config.stellar_base_fee));
+    let stellar = Arc::new(
+        StellarClient::new(&stellar_url)
+            .with_base_fee(config.stellar_base_fee)
+            .with_max_retries(config.stellar_max_retries),
+    );
     let cache = Arc::new(CacheBackend::Redis(RedisCache::new(&redis_url).await?));
     let metrics = Arc::new(MetricsRegistry::new());
 
@@ -79,6 +84,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         cache: cache.clone(),
         metrics,
         stellar_secret_key: config.stellar_secret_key.clone().unwrap_or_default(),
+        stellar_anchor_account: config.stellar_anchor_account.clone(),
+        read_only: config.read_only,
+        cache_verification_ttl: config.cache_verification_ttl,
         rate_limiter: build_rate_limiter(
             config.rate_limit_per_second,
             config.rate_limit_burst,
@@ -91,6 +99,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         webhook_secret: config.webhook_secret.clone(),
         metrics_token: config.metrics_token.clone(),
         write_api_token: config.write_api_token.clone(),
+        audit_token: config.audit_token.clone(),
     };
     let app = app(state);
 
@@ -102,7 +111,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shutdown_timeout = Duration::from_secs(config.shutdown_timeout_secs);
     let notify = Arc::new(Notify::new());
 
-    let server = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal(notify.clone()));
+    let server = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal(notify.clone()));
 
     tokio::select! {
         result = server => {

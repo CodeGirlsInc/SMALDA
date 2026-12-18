@@ -110,12 +110,34 @@ async fn enforce_rate_limit(
     ) {
         return next.run(req).await;
     }
-    let limiter = if path == "/submit" || path == "/v1/submit" {
+    // Writes have their own tier so public verify traffic cannot block them (#1675).
+    let limiter = if matches!(
+        path.strip_prefix("/v1").unwrap_or(path),
+        "/submit" | "/revoke" | "/transfer"
+    ) {
         &state.submit_rate_limiter
     } else {
         &state.rate_limiter
     };
-    if let Err(retry_after_secs) = limiter.check() {
+    let remote = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|info| info.0.ip());
+    // Only a token that matches the configured credential gets its own bucket;
+    // otherwise a caller could dodge the quota by sending a new token each time.
+    let token = req
+        .headers()
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .filter(|token| {
+            state
+                .write_api_token
+                .as_deref()
+                .is_some_and(|expected| constant_time_eq(token.as_bytes(), expected.as_bytes()))
+        });
+    let client_key = rate_limit::client_key_from_headers(req.headers(), remote, token);
+    if let Err(retry_after_secs) = limiter.check_key(&client_key) {
         // Without this header a client has to guess: fixed sleeps either waste
         // the quota or retry straight into another rejection.
         return (
@@ -199,6 +221,15 @@ async fn require_write_auth(
     req: Request<Body>,
     next: Next,
 ) -> Response {
+    if state.read_only {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(ValidationErrorResponse {
+                error: "service is running in read-only mode".to_string(),
+            }),
+        )
+            .into_response();
+    }
     let Some(expected) = state.write_api_token.as_deref() else {
         return next.run(req).await;
     };
@@ -232,10 +263,10 @@ pub struct AppState {
     pub cache: Arc<CacheBackend>,
     pub metrics: Arc<MetricsRegistry>,
     pub stellar_secret_key: String,
-    /// Process-wide limiter for verification and other non-submit routes.
-    pub rate_limiter: rate_limit::RateLimitPolicy,
-    /// Lower independent process-wide quota for document submissions.
-    pub submit_rate_limiter: rate_limit::RateLimitPolicy,
+    /// Per-client limiter for verification and other non-write routes.
+    pub rate_limiter: std::sync::Arc<rate_limit::RateLimitPolicy>,
+    /// Lower independent per-client quota for `/submit`, `/revoke` and `/transfer`.
+    pub submit_rate_limiter: std::sync::Arc<rate_limit::RateLimitPolicy>,
     /// Comma-separated webhook URLs parsed from `WEBHOOK_URLS` (CT-38).
     pub webhook_urls: Vec<String>,
     /// Shared secret used to sign webhook payloads (CT-38).
@@ -245,6 +276,26 @@ pub struct AppState {
     pub metrics_token: Option<String>,
     /// Bearer token required on `/submit`, `/revoke` and `/transfer` when set.
     pub write_api_token: Option<String>,
+    /// Bearer token guarding `/audit` (#1684). `None` leaves it open, which is
+    /// only intended for local development.
+    pub audit_token: Option<String>,
+    /// Account anchors are read from in read-only mode (`STELLAR_ANCHOR_ACCOUNT`).
+    pub stellar_anchor_account: Option<String>,
+    /// When set, no signing key is needed and write routes are refused (#1679).
+    pub read_only: bool,
+    /// Seconds to cache positive verification results (`CACHE_VERIFICATION_TTL`).
+    pub cache_verification_ttl: u64,
+}
+
+impl AppState {
+    /// Account holding the anchors: the configured one in read-only mode,
+    /// otherwise the one derived from the signing key.
+    pub fn anchor_account_id(&self) -> anyhow::Result<String> {
+        match &self.stellar_anchor_account {
+            Some(account) if self.read_only => Ok(account.clone()),
+            _ => derive_account_id(&self.stellar_secret_key),
+        }
+    }
 }
 
 // Request/Response types
@@ -302,8 +353,6 @@ pub struct HealthResponse {
     pub status: String,
     pub stellar_connected: bool,
     pub redis_connected: bool,
-    pub circuit_state: String,
-    pub circuit_failures: u32,
 }
 
 /// Response type for document verification history
@@ -392,11 +441,16 @@ fn map_validation_error(err: HashValidationError) -> (StatusCode, ValidationErro
     )
 }
 
+/// Bounded audit list. Deliberately not `audit:events`: existing deployments hold
+/// a plain string there, and `LPUSH` onto it would fail with `WRONGTYPE`.
+const AUDIT_LIST_KEY: &str = "audit:events:list";
+/// Pre-#1681 storage: one JSON array, oldest first. Read-only from here on.
+const LEGACY_AUDIT_KEY: &str = "audit:events";
+
 /// Persist an audit event for a document operation (CT-39).
 ///
-/// Events are appended to a single `audit:events` list in the cache backend
-/// and read back by `GET /audit`. Failures are logged, never propagated to
-/// the caller, so auditing can never break the request path.
+/// Events are appended to a bounded list so concurrent
+/// writers do not clobber each other and storage stays bounded.
 async fn record_audit_event(
     state: &AppState,
     event_type: &str,
@@ -404,8 +458,7 @@ async fn record_audit_event(
     actor: &str,
     data: serde_json::Value,
 ) {
-    const AUDIT_TTL: u64 = 60 * 60 * 24 * 365; // 1 year
-    const AUDIT_KEY: &str = "audit:events";
+    const AUDIT_MAX_EVENTS: usize = 10_000;
 
     let event = Event::new(
         aggregate_id.to_string(),
@@ -414,15 +467,28 @@ async fn record_audit_event(
         actor.to_string(),
     );
 
-    let mut events: Vec<Event> = match state.cache.get(AUDIT_KEY).await {
-        Ok(Some(existing)) => existing,
-        _ => Vec::new(),
+    let serialized = match serde_json::to_string(&event) {
+        Ok(s) => s,
+        Err(e) => {
+            warn!("Failed to serialize audit event: {}", e);
+            return;
+        }
     };
-    events.push(event);
 
-    if let Err(e) = state.cache.set(AUDIT_KEY, &events, AUDIT_TTL).await {
+    if let Err(e) = state
+        .cache
+        .push_bounded(AUDIT_LIST_KEY, &serialized, AUDIT_MAX_EVENTS)
+        .await
+    {
         warn!("Failed to persist audit event: {}", e);
     }
+}
+
+fn extract_bearer(headers: &axum::http::HeaderMap) -> Option<&str> {
+    headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
 }
 
 /// GET /audit — read back emitted audit events, most recent first (CT-39).
@@ -430,19 +496,42 @@ pub async fn audit_log_handler(
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    // When AUDIT_API_TOKEN is set, require it in `x-audit-token` (issue #1434).
-    if let Ok(expected) = std::env::var("AUDIT_API_TOKEN") {
-        let supplied = headers.get("x-audit-token").and_then(|v| v.to_str().ok());
-        if !expected.is_empty() && supplied != Some(expected.as_str()) {
-            return StatusCode::UNAUTHORIZED.into_response();
+    if let Some(expected) = state.audit_token.as_deref() {
+        let supplied = extract_bearer(&headers).unwrap_or("");
+        if !constant_time_eq(supplied.as_bytes(), expected.as_bytes()) {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(serde_json::json!({"error":"audit endpoint requires a valid bearer token"})),
+            )
+                .into_response();
         }
     }
-    let mut events: Vec<Event> = match state.cache.get("audit:events").await {
-        Ok(Some(events)) => events,
-        _ => Vec::new(),
-    };
-    events.reverse();
-    events.truncate(100); // cap the response size (issue #1434)
+
+    let limit = headers
+        .get("x-audit-limit")
+        .or_else(|| headers.get("x-limit"))
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(100)
+        .clamp(1, 1000);
+
+    // The list is pushed at the head, so it already reads newest first.
+    let raw = state
+        .cache
+        .list_range(AUDIT_LIST_KEY, 0, limit as isize - 1)
+        .await
+        .unwrap_or_default();
+    let mut events: Vec<Event> = raw
+        .into_iter()
+        .filter_map(|s| serde_json::from_str::<Event>(&s).ok())
+        .collect();
+    // Top up with events written before the move to a bounded list.
+    if events.len() < limit {
+        if let Ok(Some(legacy)) = state.cache.get::<Vec<Event>>(LEGACY_AUDIT_KEY).await {
+            let missing = limit - events.len();
+            events.extend(legacy.into_iter().rev().take(missing));
+        }
+    }
     Json(events).into_response()
 }
 
@@ -450,23 +539,38 @@ pub fn app(state: AppState) -> Router {
     routes::app(state)
 }
 
+static HEALTH_CACHE: once_cell::sync::Lazy<std::sync::Mutex<Option<(std::time::Instant, bool, bool)>>> =
+    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(None));
+const HEALTH_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(5);
+
 // Health check endpoint
 pub async fn health_check(State(state): State<AppState>) -> impl IntoResponse {
+    let now = std::time::Instant::now();
+    if let Some((at, stellar_ok, redis_ok)) = HEALTH_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    {
+        if now.duration_since(at) < HEALTH_CACHE_TTL {
+            let status = if stellar_ok && redis_ok { "healthy" } else { "degraded" };
+            let code = if stellar_ok && redis_ok { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
+            return (
+                code,
+                Json(HealthResponse {
+                    status: status.to_string(),
+                    stellar_connected: stellar_ok,
+                    redis_connected: redis_ok,
+                }),
+            );
+        }
+    }
+
     let stellar_ok = state.stellar.check_connection().await;
     let redis_ok = state.cache.check_connection().await;
+    *HEALTH_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((now, stellar_ok, redis_ok));
 
-    let status = if stellar_ok && redis_ok {
-        "healthy"
-    } else {
-        "degraded"
-    };
-
-    // Report 503 when a dependency is down so probes see it (issue #1442).
-    let code = if stellar_ok && redis_ok {
-        StatusCode::OK
-    } else {
-        StatusCode::SERVICE_UNAVAILABLE
-    };
+    let status = if stellar_ok && redis_ok { "healthy" } else { "degraded" };
+    let code = if stellar_ok && redis_ok { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
 
     (
         code,
@@ -474,8 +578,6 @@ pub async fn health_check(State(state): State<AppState>) -> impl IntoResponse {
             status: status.to_string(),
             stellar_connected: stellar_ok,
             redis_connected: redis_ok,
-            circuit_state: state.stellar.circuit_state_label().to_string(),
-            circuit_failures: state.stellar.circuit_failures(),
         }),
     )
 }
@@ -505,7 +607,7 @@ async fn find_anchor(state: &AppState, hash: &str) -> Option<Option<String>> {
     if let Ok(Some(existing)) = state.cache.get::<SubmitResponse>(&key).await {
         return Some(existing.transaction_id);
     }
-    let account = derive_account_id(&state.stellar_secret_key).ok()?;
+    let account = state.anchor_account_id().ok()?;
     match state.stellar.verify_hash(hash, &account).await {
         Ok(record) if record.anchored => Some(record.transaction_id),
         _ => None,
@@ -527,9 +629,23 @@ pub fn compute_transfer_hash(req: &TransferRequest) -> String {
     hex::encode(hasher.finalize())
 }
 
-/// Validate that the provided date is a valid ISO 8601 calendar date (YYYY-MM-DD).
+/// Validate transfer date: accept RFC3339 timestamps or YYYY-MM-DD.
 fn is_valid_iso8601_date(date: &str) -> bool {
+    if chrono::DateTime::parse_from_rfc3339(date).is_ok() {
+        return true;
+    }
     NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok()
+}
+
+fn is_future_transfer_date(date: &str) -> bool {
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(date) {
+        return dt.with_timezone(&Utc) > Utc::now() + chrono::Duration::seconds(300);
+    }
+    if let Ok(d) = NaiveDate::parse_from_str(date, "%Y-%m-%d") {
+        let today = Utc::now().date_naive();
+        return d > today;
+    }
+    false
 }
 
 /// Audit-metadata fields must be short, non-empty and path-safe (issue #1438).
@@ -590,6 +706,14 @@ pub async fn record_transfer(
             StatusCode::BAD_REQUEST,
             Json(ValidationErrorResponse {
                 error: "transfer_date must be a valid ISO 8601 date".to_string(),
+            }),
+        ));
+    }
+    if is_future_transfer_date(&req.transfer_date) {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(ValidationErrorResponse {
+                error: "transfer_date must not be in the future".to_string(),
             }),
         ));
     }
@@ -659,7 +783,7 @@ pub async fn record_transfer(
         }));
     }
 
-    let anchor_account_id = derive_account_id(&state.stellar_secret_key).map_err(|e| {
+    let anchor_account_id = state.anchor_account_id().map_err(|e| {
         warn!("Failed to derive anchor account id: {}", e);
         state.metrics.increment_error_count();
         (
@@ -721,6 +845,7 @@ pub async fn record_transfer(
         ));
     }
 
+    let _ = state.cache.delete(&format!("history:{}", normalized_hash)).await;
     // Emit an audit event for the transfer (CT-39).
     record_audit_event(
         &state,
@@ -753,7 +878,8 @@ pub async fn get_transfer_history(
     State(state): State<AppState>,
     Path(document_hash): Path<String>,
 ) -> Result<Json<Vec<TransferRecord>>, StatusCode> {
-    let key = format!("transfer:{}", document_hash);
+    // Records are written under the normalized hash.
+    let key = format!("transfer:{}", HashValidator::normalize(&document_hash));
     match state.cache.get::<Vec<TransferRecord>>(&key).await {
         Ok(Some(history)) => Ok(Json(history)),
         Ok(None) => Ok(Json(Vec::new())),
@@ -800,7 +926,7 @@ pub async fn verify_document(
 
     state.metrics.increment_cache_misses();
 
-    let anchor_account_id = match derive_account_id(&state.stellar_secret_key) {
+    let anchor_account_id = match state.anchor_account_id() {
         Ok(id) => id,
         Err(e) => {
             warn!("Failed to derive anchor account id: {}", e);
@@ -823,16 +949,6 @@ pub async fn verify_document(
         }
     };
 
-    // Emit an audit event for the verification (CT-39).
-    record_audit_event(
-        &state,
-        "verify",
-        &normalized_hash,
-        "public",
-        serde_json::json!({ "verified": result.anchored }),
-    )
-    .await;
-
     // A caller-supplied transaction_id must match the anchored one (issue #1436).
     let tx_matches = match (&req.transaction_id, &result.transaction_id) {
         (Some(want), Some(got)) => want == got,
@@ -844,31 +960,16 @@ pub async fn verify_document(
         transaction_id: result.transaction_id,
         timestamp: result.timestamp,
         cached: false,
-        // Surface the on-chain revocation state (#1378): a caller must be able
-        // to tell "never submitted" (`revoked: false`) apart from "submitted
-        // then withdrawn" (`revoked: true`). Both come back `verified: false`,
-        // so without this the two are indistinguishable.
         revoked: Some(result.revoked),
         revoked_at: None,
     };
 
     // Cache positive results so repeat verifications skip Horizon (issue #1437).
     if response.verified {
-        if let Err(e) = state.cache.set(&normalized_hash, &response, 3600).await {
+        if let Err(e) = state.cache.set(&normalized_hash, &response, state.cache_verification_ttl).await {
             warn!("Failed to cache result for hash {}: {}", normalized_hash, e);
         }
     }
-
-    // Fire webhooks so integrators can react to a successful verification.
-    webhook::dispatch(
-        &state.webhook_urls,
-        state.webhook_secret.as_deref(),
-        "verify",
-        serde_json::json!({
-            "document_hash": normalized_hash,
-            "verified": result.anchored,
-        }),
-    );
 
     Json(response).into_response()
 }
@@ -897,45 +998,52 @@ pub async fn verify_document_history(
     }
 
     let cache_key = format!("history:{}", normalized_hash);
-    let mut transactions: Vec<TransactionRecord> = match state.cache.get(&cache_key).await {
-        Ok(Some(records)) => records,
-        Ok(None) => Vec::new(),
+    let cached_transactions: Option<Vec<TransactionRecord>> = match state.cache.get(&cache_key).await {
+        Ok(v) => v,
         Err(e) => {
             warn!("Failed to fetch history from cache: {}", e);
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
 
-    let cached = !transactions.is_empty();
-
-    if !cached {
-        // Cache miss: read the history from Horizon and cache it (issue #1435).
-        let account_id = match derive_account_id(&state.stellar_secret_key) {
-            Ok(id) => id,
-            Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-        };
-        match state.stellar.get_hash_history(&normalized_hash, &account_id).await {
-            Ok(entries) => {
-                transactions = entries
-                    .into_iter()
-                    .filter_map(|e| {
-                        let v = serde_json::json!({"op_type": "manage_data", "name": e.data_name, "value": e.data_value_base64});
-                        serde_json::from_value::<TransactionRecord>(v).ok()
-                    })
-                    .collect();
-                let _ = state.cache.set(&cache_key, &transactions, 300).await;
-            }
-            Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
-        }
+    if let Some(transactions) = cached_transactions {
+        let count = transactions.len();
+        return Json(HistoryResponse {
+            document_hash: normalized_hash,
+            transactions,
+            count,
+            cached: true,
+        })
+        .into_response();
     }
 
+    let account_id = match state.anchor_account_id() {
+        Ok(id) => id,
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    let transactions = match state.stellar.get_hash_history(&normalized_hash, &account_id).await {
+        Ok(entries) => entries
+            .into_iter()
+            .map(|e| TransactionRecord {
+                transaction_id: e.transaction_hash,
+                timestamp: chrono::DateTime::parse_from_rfc3339(&e.created_at)
+                    .map(|dt| dt.timestamp())
+                    .unwrap_or_default(),
+                verified: true,
+            })
+            .collect::<Vec<_>>(),
+        Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
+    };
+
+    let ttl = if transactions.is_empty() { 60 } else { 300 };
+    let _ = state.cache.set(&cache_key, &transactions, ttl).await;
     let count = transactions.len();
 
     Json(HistoryResponse {
         document_hash: normalized_hash,
         transactions,
         count,
-        cached,
+        cached: false,
     })
     .into_response()
 }
@@ -1046,7 +1154,7 @@ async fn verify_single_hash(state: &AppState, hash: String) -> BatchVerifyItem {
 
     state.metrics.increment_cache_misses();
 
-    let anchor_account_id = match derive_account_id(&state.stellar_secret_key) {
+    let anchor_account_id = match state.anchor_account_id() {
         Ok(id) => id,
         Err(e) => {
             warn!("Failed to derive anchor account id: {}", e);
@@ -1098,7 +1206,7 @@ async fn verify_single_hash(state: &AppState, hash: String) -> BatchVerifyItem {
 
     if let Err(e) = state
         .cache
-        .set(&normalized_hash, &cache_response, 3600)
+        .set(&normalized_hash, &cache_response, state.cache_verification_ttl)
         .await
     {
         warn!("Failed to cache result for hash {}: {}", normalized_hash, e);
@@ -1201,6 +1309,7 @@ pub async fn submit_document(
                 normalized_hash, result.ledger, result.tx_hash
             );
 
+            let _ = state.cache.delete(&format!("history:{}", normalized_hash)).await;
             // Emit an audit event for the submission (CT-39).
             record_audit_event(
                 &state,
@@ -1272,6 +1381,17 @@ pub async fn revoke_document(
             .into_response();
     }
 
+    let reason = req.reason.trim();
+    if reason.is_empty() || reason.len() > 256 || !reason.chars().all(|c| !c.is_control()) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ValidationErrorResponse {
+                error: "reason must be 1-256 printable characters".to_string(),
+            }),
+        )
+            .into_response();
+    }
+
     let anchor_key = format!("stellar:verify:{}", normalized_hash);
 
     if let Ok(Some(verification)) = state.cache.get::<VerifyResponse>(&anchor_key).await {
@@ -1310,7 +1430,7 @@ pub async fn revoke_document(
     // Build the revocation payload stored as ManageData value.
     let revocation_record = serde_json::json!({
         "revokedAt": Utc::now().to_rfc3339(),
-        "reason": req.reason,
+        "reason": reason,
         "revokedBy": req.revoked_by,
     })
     .to_string();
@@ -1357,6 +1477,7 @@ pub async fn revoke_document(
                 normalized_hash, result.ledger, result.tx_hash
             );
 
+            let _ = state.cache.delete(&format!("history:{}", normalized_hash)).await;
             // Emit an audit event for the revocation (CT-39).
             record_audit_event(
                 &state,

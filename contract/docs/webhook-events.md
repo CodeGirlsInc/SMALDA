@@ -1,13 +1,12 @@
 # Webhook events
 
 `webhook::dispatch` is called from the live handlers in `lib.rs` for every
-state-changing or lookup operation, so integrators receive the same kind of
+state-changing operation (public verifies emit none, issue #1674), so integrators receive the same kind of
 event for each of them (issue #1394):
 
 | Event | Emitted by | Payload fields |
 |---|---|---|
 | `submit` | `POST /submit` | `document_hash`, `transaction_id` |
-| `verify` | `POST /verify` | `document_hash`, `verified` |
 | `transfer` | `POST /transfer` | `document_hash`, `transfer_hash` |
 | `revoke` | `POST /revoke` | see `revoke_document` |
 

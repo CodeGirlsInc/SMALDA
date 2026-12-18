@@ -3,9 +3,8 @@ use std::env;
 use thiserror::Error;
 use url::Url;
 
-use stellar_base::transaction::MIN_BASE_FEE;
-
 use crate::module::network::{network_from_env, validate_horizon_url};
+use crate::stellar::MIN_BASE_FEE;
 
 /// Deployment environment. Controls log output format: JSON in production,
 /// human-readable in development. Unrecognized values default to development.
@@ -29,6 +28,8 @@ pub struct AppConfig {
     pub port: u16,
     pub stellar_horizon_url: String,
     pub stellar_secret_key: Option<String>,
+    pub stellar_anchor_account: Option<String>,
+    pub read_only: bool,
     pub redis_url: String,
     pub rate_limit_per_second: u32,
     pub rate_limit_burst: u32,
@@ -51,6 +52,8 @@ pub struct AppConfig {
     pub metrics_token: Option<String>,
     /// Bearer token required on the write routes (`VERIFIER_API_TOKEN`).
     pub write_api_token: Option<String>,
+    /// Bearer token required to read `/audit`.
+    pub audit_token: Option<String>,
     pub cache_verification_ttl: u64,
     pub shutdown_timeout_secs: u64,
 }
@@ -137,16 +140,18 @@ impl AppConfig {
             &placeholders,
         );
 
+        let read_only = env::var("READ_ONLY")
+            .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+            .unwrap_or(false);
+
         let stellar_secret_key = match env::var("STELLAR_SECRET_KEY") {
             Ok(key) => {
-                // Validate the secret key format (should be 56 chars starting with 'S')
                 if key.len() != 56 || !key.starts_with('S') {
                     errors.push(
                         "STELLAR_SECRET_KEY must be a 56-character string starting with 'S'"
                             .to_string(),
                     );
                 }
-                // Check for placeholder values in production
                 if is_production && placeholders.contains(&key.as_str()) {
                     errors.push(format!(
                         "STELLAR_SECRET_KEY contains a placeholder value '{}' - please set a real production value",
@@ -156,11 +161,14 @@ impl AppConfig {
                 Some(key)
             }
             Err(_) => {
-                errors.push(
-                    "STELLAR_SECRET_KEY is required but not set. Please set the environment variable."
-                        .to_string(),
-                );
-                None
+                if read_only {
+                    None
+                } else {
+                    errors.push(
+                        "STELLAR_SECRET_KEY is required but not set. Set STELLAR_SECRET_KEY or enable READ_ONLY=true with STELLAR_ANCHOR_ACCOUNT configured.".to_string(),
+                    );
+                    None
+                }
             }
         };
         let webhook_secret = env::var("WEBHOOK_SECRET").ok().and_then(|key| {
@@ -199,6 +207,17 @@ impl AppConfig {
                     .to_string(),
             );
         }
+
+        let audit_token = env::var("AUDIT_API_TOKEN")
+            .ok()
+            .map(|token| token.trim().to_string())
+            .filter(|token| !token.is_empty());
+        if is_production && audit_token.is_none() {
+            errors.push(
+                "AUDIT_API_TOKEN must be set in production so /audit is not publicly readable".to_string(),
+            );
+        }
+
 
         // Numeric values with defaults
         let rate_limit_per_second_raw = get_env_or_default(
@@ -257,6 +276,15 @@ impl AppConfig {
             &mut errors,
             &placeholders,
         );
+
+        let stellar_anchor_account = env::var("STELLAR_ANCHOR_ACCOUNT").ok().and_then(|v| {
+            let t = v.trim().to_string();
+            if t.is_empty() { None } else { Some(t) }
+        });
+        if read_only && stellar_anchor_account.is_none() {
+            errors.push("READ_ONLY=true requires STELLAR_ANCHOR_ACCOUNT to be set".to_string());
+        }
+
 
         // Parse and validate port
         let port: u16 = match port_raw.parse() {
@@ -415,6 +443,8 @@ impl AppConfig {
             port,
             stellar_horizon_url,
             stellar_secret_key,
+            stellar_anchor_account,
+            read_only,
             redis_url,
             rate_limit_per_second,
             rate_limit_burst,
@@ -428,6 +458,7 @@ impl AppConfig {
             webhook_secret,
             metrics_token,
             write_api_token,
+            audit_token,
             cache_verification_ttl,
             shutdown_timeout_secs,
         })
@@ -447,6 +478,8 @@ mod tests {
             "STELLAR_HORIZON_URL",
             "STELLAR_NETWORK",
             "STELLAR_SECRET_KEY",
+            "STELLAR_ANCHOR_ACCOUNT",
+            "READ_ONLY",
             "REDIS_URL",
             "RATE_LIMIT_PER_SECOND",
             "RATE_LIMIT_BURST",
@@ -460,6 +493,7 @@ mod tests {
             "WEBHOOK_SECRET",
             "METRICS_TOKEN",
             "VERIFIER_API_TOKEN",
+            "AUDIT_API_TOKEN",
             "CACHE_VERIFICATION_TTL",
             "SHUTDOWN_TIMEOUT_SECS",
         ];

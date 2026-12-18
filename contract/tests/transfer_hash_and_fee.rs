@@ -12,15 +12,15 @@
 use std::sync::Arc;
 
 use axum_test::TestServer;
-use stellar_base::transaction::MIN_BASE_FEE;
 use stellar_doc_verifier::app;
 use stellar_doc_verifier::cache::{CacheBackend, InMemoryCache};
 use stellar_doc_verifier::handlers::transfer::compute_transfer_hash;
 use stellar_doc_verifier::hash_validator::HashValidator;
 use stellar_doc_verifier::metrics::MetricsRegistry;
 use stellar_doc_verifier::rate_limit::build_rate_limiter;
-use stellar_doc_verifier::stellar::StellarClient;
-use stellar_doc_verifier::types::{AppState, TransferRecord, TransferRequest};
+use stellar_doc_verifier::stellar::{StellarClient, MIN_BASE_FEE};
+use stellar_doc_verifier::types::{TransferRecord, TransferRequest};
+use stellar_doc_verifier::AppState;
 
 const SECRET: &str = "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
@@ -38,6 +38,12 @@ fn test_state() -> AppState {
         submit_rate_limiter: build_rate_limiter(1_000, 1_000),
         webhook_urls: Vec::new(),
         webhook_secret: None,
+        metrics_token: None,
+        write_api_token: None,
+        audit_token: None,
+        stellar_anchor_account: None,
+        read_only: false,
+        cache_verification_ttl: 3600,
     }
 }
 
@@ -51,7 +57,7 @@ fn transfer_request(document_hash: &str) -> TransferRequest {
         from_owner: "alice".to_string(),
         to_owner: "bob".to_string(),
         transfer_date: "2024-01-15".to_string(),
-        transfer_reference: None,
+        transfer_reference: "REF".to_string(),
     }
 }
 
@@ -61,7 +67,7 @@ fn transfer_record(document_hash: &str) -> TransferRecord {
         from_owner: "alice".to_string(),
         to_owner: "bob".to_string(),
         transfer_date: "2024-01-15".to_string(),
-        transfer_reference: None,
+        transfer_reference: "REF".to_string(),
         transfer_hash: "deadbeef".to_string(),
         memo: "TRANSFER:deadbeef".to_string(),
         anchored_at: "2024-01-15T00:00:00+00:00".to_string(),
@@ -131,15 +137,13 @@ async fn transfer_history_is_found_regardless_of_the_hex_case_in_the_url() {
     let lowercase: Vec<TransferRecord> = server
         .get(&format!("/v1/transfer/{}", hash))
         .await
-        .as_json()
-        .unwrap();
+        .json::<Vec<TransferRecord>>();
     assert_eq!(lowercase.len(), 1, "lowercase lookup should find the record");
 
     let uppercase: Vec<TransferRecord> = server
         .get(&format!("/v1/transfer/{}", hash.to_uppercase()))
         .await
-        .as_json()
-        .unwrap();
+        .json::<Vec<TransferRecord>>();
     assert_eq!(
         uppercase.len(),
         1,

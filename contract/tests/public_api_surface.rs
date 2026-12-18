@@ -19,7 +19,7 @@ use std::path::Path;
 
 /// Reads the crate root `src/lib.rs` relative to this test file.
 fn lib_source() -> String {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("contract/ has a parent")
         .join("contract")

@@ -46,12 +46,10 @@ function walk(dir) {
 
 const files = walk(root).filter((f) => f.endsWith('.ts'));
 const prodFiles = files.filter((f) => !f.endsWith('.spec.ts'));
-const prodText = prodFiles.map((f) => readFileSync(f, 'utf8')).join('
-');
 
 const unusedHelpers = [];
 for (const f of prodFiles) {
-  const rel = relative(root, f).replace(/\/g, '/');
+  const rel = relative(root, f).replace(/\\/g, '/');
   if (!/(\.util|\.helper|verify-result|verifier-client)\.ts$/.test(rel)) continue;
   const base = rel.replace(/\.ts$/, '');
   const name = base.split('/').pop();

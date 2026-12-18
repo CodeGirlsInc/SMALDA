@@ -17,11 +17,10 @@ use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetReques
 use tower_http::trace::TraceLayer;
 
 use crate::{
-    audit_log_handler, batch_verify_documents, enforce_rate_limit, health_check, metrics_handler,
+    audit_log_handler, batch_verify_documents, enforce_rate_limit, get_transfer_history, health_check, metrics_handler,
     record_transfer, require_metrics_auth, require_write_auth, revoke_document, submit_document, verify_document,
     verify_document_by_hash, verify_document_history, AppState, REQUEST_ID_HEADER,
 };
-use crate::handlers::transfer::get_transfer_history;
 use crate::module::ownership_chain::{chain_handler, current_owner_handler};
 
 /// Largest accepted `POST /submit` body (#1377).
@@ -51,14 +50,14 @@ pub fn app(state: AppState) -> Router {
                     )),
                 )
                 .route("/audit", get(audit_log_handler))
-                .route("/verify", post(verify_document))
-                .route("/verify/batch", post(batch_verify_documents))
+                .route("/verify", post(verify_document).layer(DefaultBodyLimit::max(MAX_SUBMIT_BODY_BYTES)))
+                .route("/verify/batch", post(batch_verify_documents).layer(DefaultBodyLimit::max(MAX_SUBMIT_BODY_BYTES)))
                 .route("/verify/:hash", get(verify_document_by_hash))
                 .route("/verify/:hash/history", get(verify_document_history))
                 .route(
                     "/submit",
                     post(submit_document)
-                        .layer(axum::middleware::from_fn_with_state(
+                        .layer::<_, std::convert::Infallible>(axum::middleware::from_fn_with_state(
                             state.clone(),
                             require_write_auth,
                         ))
@@ -66,17 +65,21 @@ pub fn app(state: AppState) -> Router {
                 )
                 .route(
                     "/revoke",
-                    post(revoke_document).layer(axum::middleware::from_fn_with_state(
-                        state.clone(),
-                        require_write_auth,
-                    )),
+                    post(revoke_document)
+                        .layer::<_, std::convert::Infallible>(axum::middleware::from_fn_with_state(
+                            state.clone(),
+                            require_write_auth,
+                        ))
+                        .layer(DefaultBodyLimit::max(MAX_SUBMIT_BODY_BYTES)),
                 )
                 .route(
                     "/transfer",
-                    post(record_transfer).layer(axum::middleware::from_fn_with_state(
-                        state.clone(),
-                        require_write_auth,
-                    )),
+                    post(record_transfer)
+                        .layer::<_, std::convert::Infallible>(axum::middleware::from_fn_with_state(
+                            state.clone(),
+                            require_write_auth,
+                        ))
+                        .layer(DefaultBodyLimit::max(MAX_SUBMIT_BODY_BYTES)),
                 )
                 .route("/transfer/:document_hash", get(get_transfer_history))
                 .route("/module/network", get(crate::module::network::network_handler))
@@ -94,14 +97,14 @@ pub fn app(state: AppState) -> Router {
             )),
         )
         .route("/audit", get(audit_log_handler))
-        .route("/verify", post(verify_document))
-        .route("/verify/batch", post(batch_verify_documents))
+        .route("/verify", post(verify_document).layer(DefaultBodyLimit::max(MAX_SUBMIT_BODY_BYTES)))
+        .route("/verify/batch", post(batch_verify_documents).layer(DefaultBodyLimit::max(MAX_SUBMIT_BODY_BYTES)))
         .route("/verify/:hash", get(verify_document_by_hash))
         .route("/verify/:hash/history", get(verify_document_history))
         .route(
             "/submit",
             post(submit_document)
-                .layer(axum::middleware::from_fn_with_state(
+                .layer::<_, std::convert::Infallible>(axum::middleware::from_fn_with_state(
                     state.clone(),
                     require_write_auth,
                 ))
@@ -109,17 +112,21 @@ pub fn app(state: AppState) -> Router {
         )
         .route(
             "/revoke",
-            post(revoke_document).layer(axum::middleware::from_fn_with_state(
-                state.clone(),
-                require_write_auth,
-            )),
+            post(revoke_document)
+                .layer::<_, std::convert::Infallible>(axum::middleware::from_fn_with_state(
+                    state.clone(),
+                    require_write_auth,
+                ))
+                .layer(DefaultBodyLimit::max(MAX_SUBMIT_BODY_BYTES)),
         )
         .route(
             "/transfer",
-            post(record_transfer).layer(axum::middleware::from_fn_with_state(
-                state.clone(),
-                require_write_auth,
-            )),
+            post(record_transfer)
+                .layer::<_, std::convert::Infallible>(axum::middleware::from_fn_with_state(
+                    state.clone(),
+                    require_write_auth,
+                ))
+                .layer(DefaultBodyLimit::max(MAX_SUBMIT_BODY_BYTES)),
         )
         .route("/transfer/:document_hash", get(get_transfer_history))
         .route("/module/network", get(crate::module::network::network_handler))
