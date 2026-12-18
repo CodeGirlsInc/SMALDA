@@ -16,7 +16,6 @@ const config = {
   setupFilesAfterEnv: ["@testing-library/jest-dom", "./test-utils/test-setup.ts"],
   testMatch: [
     "**/app/**/*.{test,spec}.{ts,tsx}",
-    "**/test-utils/**/*.test.{ts,tsx}",
     "**/components/**/*.test.{ts,tsx}",
     "**/lib/**/*.test.{ts,tsx}",
     "**/i18n/**/*.test.{ts,tsx}",

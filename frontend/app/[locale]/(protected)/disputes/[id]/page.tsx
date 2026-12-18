@@ -7,7 +7,9 @@ import { ApiError, request } from "@/lib/api-client";
 import { apiUrl } from "@/lib/api-config";
 import {
   disputeStatusValues,
+  disputeResolutionValues,
   type DisputeResponse,
+  type DisputeResolution,
   type DisputeStatus,
 } from "@/lib/schemas/dispute";
 import { useToast } from "@/components/ui/use-toast";
@@ -18,7 +20,8 @@ import { useToast } from "@/components/ui/use-toast";
 
 interface Dispute extends DisputeResponse {
   timeline?: { status: DisputeStatus; createdAt: string }[];
-  resolution?: string | null;
+  resolution?: DisputeResolution | null;
+  resolutionNote?: string | null;
   resolvedAt?: string | null;
   document?: {
     title?: string;
@@ -42,9 +45,6 @@ const STATUS_CLASSES: Record<DisputeStatus, string> = {
   resolved: "bg-green-100 text-green-800",
   dismissed: "bg-red-100 text-red-800",
 };
-
-// Withdrawal stays hidden until the backend exposes DELETE /disputes/:id (#1524).
-const WITHDRAW_DISPUTE_ENABLED = false;
 
 function describeError(err: unknown, fallback: string): string {
   if (err instanceof ApiError) {
@@ -72,7 +72,8 @@ export default function DisputeDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [adminStatus, setAdminStatus] = useState<DisputeStatus>("open");
-  const [adminResolution, setAdminResolution] = useState("");
+  const [adminResolution, setAdminResolution] = useState<DisputeResolution | "">("");
+  const [adminResolutionNote, setAdminResolutionNote] = useState("");
 
   const fetchDispute = useCallback(async () => {
     if (!disputeId) return;
@@ -84,6 +85,8 @@ export default function DisputeDetailPage() {
       );
       setDispute(disputeData);
       setAdminStatus(disputeData.status ?? "open");
+      setAdminResolution(disputeData.resolution ?? "");
+      setAdminResolutionNote(disputeData.resolutionNote ?? "");
       try {
         const userData = await request<User>(apiUrl("/auth/me"));
         setUser(userData);
@@ -103,6 +106,9 @@ export default function DisputeDetailPage() {
 
   const handleWithdrawDispute = async () => {
     if (!disputeId) return;
+    if (!window.confirm("Are you sure you want to withdraw this dispute?")) {
+      return;
+    }
     try {
       await request(apiUrl(`/disputes/${disputeId}`), {
         method: "DELETE",
@@ -123,10 +129,19 @@ export default function DisputeDetailPage() {
 
   const handleAdminUpdate = async () => {
     if (!disputeId) return;
+    const resolutionNote = adminResolutionNote.trim();
+    const isResolvedStatus =
+      adminStatus === "resolved" || adminStatus === "dismissed";
     try {
       await request(apiUrl(`/disputes/${disputeId}/status`), {
         method: "PATCH",
-        body: { status: adminStatus, resolution: adminResolution },
+        body: {
+          status: adminStatus,
+          ...(isResolvedStatus && adminResolution
+            ? { resolution: adminResolution }
+            : {}),
+          ...(resolutionNote ? { resolutionNote } : {}),
+        },
       });
       toast({
         title: "Dispute Updated",
@@ -260,13 +275,13 @@ export default function DisputeDetailPage() {
         </section>
 
         {(dispute.status === "resolved" || dispute.status === "dismissed") &&
-          dispute.resolution && (
+          (dispute.resolution || dispute.resolutionNote) && (
             <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
               <h2 className="text-sm font-semibold text-gray-900">
                 Resolution
               </h2>
               <p className="mt-2 whitespace-pre-line text-sm text-gray-700">
-                {dispute.resolution}
+                {dispute.resolutionNote ?? dispute.resolution}
               </p>
               {dispute.resolvedAt && (
                 <p className="mt-2 text-xs text-gray-500">
@@ -304,18 +319,43 @@ export default function DisputeDetailPage() {
                   ))}
                 </select>
               </div>
+              {(adminStatus === "resolved" || adminStatus === "dismissed") && (
+                <div>
+                  <label
+                    htmlFor="admin-resolution"
+                    className="block text-sm font-medium text-gray-700"
+                  >
+                    Resolution
+                  </label>
+                  <select
+                    id="admin-resolution"
+                    value={adminResolution}
+                    onChange={(e) =>
+                      setAdminResolution(e.target.value as DisputeResolution | "")
+                    }
+                    className="mt-1 block w-full rounded-md border-gray-300 shadow-sm"
+                  >
+                    <option value="">Select a resolution</option>
+                    {disputeResolutionValues.map((resolution) => (
+                      <option key={resolution} value={resolution}>
+                        {resolution}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <label
-                  htmlFor="admin-resolution"
+                  htmlFor="admin-resolution-note"
                   className="block text-sm font-medium text-gray-700"
                 >
                   Resolution Notes
                 </label>
                 <textarea
-                  id="admin-resolution"
+                  id="admin-resolution-note"
                   rows={4}
-                  value={adminResolution}
-                  onChange={(e) => setAdminResolution(e.target.value)}
+                  value={adminResolutionNote}
+                  onChange={(e) => setAdminResolutionNote(e.target.value)}
                   className="mt-1 block w-full rounded-md border-gray-300 shadow-sm"
                 />
               </div>
@@ -329,9 +369,10 @@ export default function DisputeDetailPage() {
           </section>
         )}
 
-        {WITHDRAW_DISPUTE_ENABLED && dispute.status === "open" && user?.id === dispute.filedBy && (
+        {dispute.status === "open" && user?.id === dispute.filedBy && (
           <div className="mt-6">
             <button
+              type="button"
               onClick={handleWithdrawDispute}
               className="text-sm text-red-600 hover:underline"
             >

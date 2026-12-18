@@ -5,8 +5,12 @@ import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
 import { Link, useRouter } from "@/i18n/navigation";
 import { ApiError, request } from "@/lib/api-client";
-
-const MIN_PASSWORD_LENGTH = 6;
+import {
+  getFailedPasswordRequirements,
+  passwordPolicy,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_REQUIREMENTS,
+} from "@/lib/schemas/auth";
 
 function InvalidTokenNotice({
   title,
@@ -34,6 +38,7 @@ function InvalidTokenNotice({
 
 function ResetPasswordForm() {
   const t = useTranslations("auth.resetPassword");
+  const tRoot = useTranslations();
   const router = useRouter();
   const token = useSearchParams().get("token");
 
@@ -41,6 +46,7 @@ function ResetPasswordForm() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const failedRequirements = getFailedPasswordRequirements(password);
   const [tokenInvalid, setTokenInvalid] = useState(false);
 
   if (!token) {
@@ -69,8 +75,10 @@ function ResetPasswordForm() {
       setError(t("errorRequired"));
       return;
     }
-    if (password.length < MIN_PASSWORD_LENGTH) {
-      setError(t("errorMinLength"));
+    const passwordResult = passwordPolicy.safeParse(password);
+    if (!passwordResult.success) {
+      const [issue] = passwordResult.error.issues;
+      setError(issue ? tRoot(issue.message) : t("errorGeneric"));
       return;
     }
     if (password !== confirmPassword) {
@@ -126,6 +134,30 @@ function ResetPasswordForm() {
               onChange={(e) => setPassword(e.target.value)}
               className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
+            <ul
+              className="grid grid-cols-1 gap-1 text-xs sm:grid-cols-2"
+              aria-label={tRoot("auth.register.requirementsLabel")}
+            >
+              {PASSWORD_REQUIREMENTS.map((requirement) => {
+                const met = !failedRequirements.has(requirement.message);
+                return (
+                  <li
+                    key={requirement.id}
+                    className={met ? "text-green-700" : "text-gray-500"}
+                  >
+                    <span className="font-medium">
+                      {met
+                        ? tRoot("auth.register.requirementMet")
+                        : tRoot("auth.register.requirementNeeded")}
+                      :
+                    </span>{" "}
+                    {tRoot(`auth.register.requirements.${requirement.id}`, {
+                      count: PASSWORD_MIN_LENGTH,
+                    })}
+                  </li>
+                );
+              })}
+            </ul>
           </div>
 
           <div className="flex flex-col gap-1">

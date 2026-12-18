@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import { CircleUser } from "lucide-react";
 import { useDateFormatting } from "@/i18n/formatting";
 import { apiUrl } from "@/lib/api-config";
-import { getAccessToken } from "@/lib/session";
+import { ApiError, request } from "@/lib/api-client";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -30,14 +30,6 @@ interface PaginatedActivity {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function getAuthHeaders(): HeadersInit {
-  const token = getAccessToken();
-  return {
-    "Content-Type": "application/json",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  };
-}
 
 const ACTION_TYPES = ["login", "upload", "delete", "view", "verify", "dispute"];
 
@@ -77,16 +69,9 @@ export default function AdminActivityPage() {
     if (appliedActionType) params.set("actionType", appliedActionType);
 
     try {
-      const res = await fetch(apiUrl("/admin/activity", params), {
-        credentials: "include",
-        headers: getAuthHeaders(),
-      });
-      if (res.status === 403) {
-        setAccessDenied(true);
-        return;
-      }
-      if (!res.ok) throw new Error(`Failed to load activity (${res.status})`);
-      const json: PaginatedActivity = await res.json();
+      const json = await request<PaginatedActivity>(
+        apiUrl("/admin/activity", params),
+      );
       const list = Array.isArray(json) ? json : (json?.data ?? []);
       // Most recent first.
       const sorted = [...list].sort(
@@ -95,7 +80,11 @@ export default function AdminActivityPage() {
       );
       setActivities(sorted);
       setTotal(json?.total ?? sorted.length);
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 403) {
+        setAccessDenied(true);
+        return;
+      }
       setActivities([]);
       setTotal(0);
       setError(t("loadError"));

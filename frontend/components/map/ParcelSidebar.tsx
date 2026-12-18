@@ -1,12 +1,15 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
+import { useTranslations } from "next-intl";
 import type { DocumentStatus, ParcelDocument } from "@/types/parcel";
+import {
+  DOCUMENT_STATUS_HINTS,
+  DOCUMENT_STATUS_LABELS,
+} from "@/lib/schemas/document";
 import { stellarTxUrl } from "@/lib/stellar";
 
-// Re-exported for backward compatibility with any existing imports of
-// these types from this component file; the canonical definitions now
-// live in @/types/parcel.
+// Re-exported for backward compatibility with existing component imports.
 export type { DocumentStatus, ParcelDocument };
 
 interface ParcelSidebarProps {
@@ -20,18 +23,28 @@ interface ParcelSidebarProps {
 // Helpers
 // ─────────────────────────────────────────────
 const STATUS_STYLES: Record<DocumentStatus, string> = {
-  VERIFIED: "bg-green-100 text-green-800",
-  PENDING:  "bg-yellow-100 text-yellow-800",
-  FLAGGED:  "bg-red-100 text-red-800",
-  REJECTED: "bg-gray-100 text-gray-700",
+  verified: "bg-green-100 text-green-800",
+  pending: "bg-yellow-100 text-yellow-800",
+  flagged: "bg-red-100 text-red-800",
+  rejected: "bg-gray-100 text-gray-700",
+  analyzing: "bg-blue-100 text-blue-800",
+  analyzed: "bg-teal-100 text-teal-800",
+  revoked: "bg-gray-200 text-gray-700",
+  failed_analysis: "bg-red-100 text-red-800",
 };
 
 function StatusBadge({ status }: { status: DocumentStatus }) {
+  const t = useTranslations("documents.status");
   return (
     <span
+      title={
+        DOCUMENT_STATUS_HINTS[status]
+          ? t(DOCUMENT_STATUS_HINTS[status])
+          : undefined
+      }
       className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_STYLES[status]}`}
     >
-      {status.charAt(0) + status.slice(1).toLowerCase()}
+      {t(DOCUMENT_STATUS_LABELS[status])}
     </span>
   );
 }
@@ -187,7 +200,7 @@ export default function ParcelSidebar({
                 <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">
                   Verification
                 </p>
-                {document.status === "VERIFIED" && document.stellarAnchorDate ? (
+                {document.status === "verified" && document.stellarAnchorDate ? (
                   <p className="flex items-center gap-1 text-sm text-green-700">
                     <svg
                       xmlns="http://www.w3.org/2000/svg"
@@ -226,7 +239,7 @@ export default function ParcelSidebar({
               </div>
 
               {/* Flags — only if FLAGGED */}
-              {document.status === "FLAGGED" && document.flags.length > 0 && (
+              {document.status === "flagged" && document.flags.length > 0 && (
                 <div className="flex flex-col gap-1">
                   <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">
                     Flags Raised

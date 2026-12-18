@@ -3,7 +3,7 @@ import { routing } from '@/i18n/routing';
 import { getSiteUrl } from '@/lib/site-url';
 
 /** Public pages only: everything else is behind login or does not exist. */
-export const PUBLIC_PATHS = ['', '/login', '/register', '/forgot-password'];
+export const PUBLIC_PATHS = ['/login', '/register', '/forgot-password'];
 
 function getLocalizedPath(path: string, locale: string): string {
   if (locale === routing.defaultLocale) {
@@ -23,7 +23,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
         url: `${baseUrl}${localizedPath}`,
         lastModified: new Date(),
         changeFrequency: 'weekly',
-        priority: path === '' ? 1 : 0.8,
+        priority: 0.8,
         alternates: {
           languages: Object.fromEntries(
             routing.locales.map((l) => [

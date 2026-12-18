@@ -6,6 +6,7 @@ import {
   request,
   RefreshInvalidatedError,
 } from "@/lib/api-client";
+import { getAccessToken, setAccessToken } from "@/lib/session";
 import { preserveSessionState } from "@/lib/session-state-preserver";
 
 const API_BASE = "http://localhost:3001";
@@ -54,11 +55,12 @@ const sessionStorageMock = {
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 function setTokens(access: string, refresh?: string) {
-  lsMock.setItem("auth-token", access);
-  if (refresh) lsMock.setItem("refresh-token", refresh);
+  setAccessToken(access);
+  void refresh;
 }
 
 function clearTokens() {
+  setAccessToken("");
   lsMock.removeItem("auth-token");
   lsMock.removeItem("refresh-token");
 }
@@ -165,7 +167,7 @@ afterEach(() => {
 describe("request()", () => {
   // ── Success path ────────────────────────────────────────────────────────
 
-  it("attaches JWT and returns parsed JSON on success", async () => {
+  it("sends cookies without exposing the in-memory token as a Bearer header", async () => {
     mockFetch.mockResolvedValueOnce(mockResponse({ ok: true }));
 
     setTokens("my-jwt-token");
@@ -175,7 +177,8 @@ describe("request()", () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
     const [url, opts] = mockFetch.mock.calls[0];
     expect(url).toBe(`${API_BASE}/api/test`);
-    expect(opts.headers.get("Authorization")).toBe("Bearer my-jwt-token");
+    expect(opts.headers.get("Authorization")).toBeNull();
+    expect(opts.credentials).toBe("include");
   });
 
   it("sends no Authorization header when anonymous is true", async () => {
@@ -242,7 +245,7 @@ describe("request()", () => {
 
   // ── 401 → refresh success → retry success ──────────────────────────────
 
-  it("refreshes token on 401 and retries the original request", async () => {
+  it("refreshes via cookies on 401 and retries the original request", async () => {
     // First call: 401
     mockFetch.mockResolvedValueOnce(
       mockResponse({ message: "Unauthorized" }, { status: 401 }),
@@ -260,16 +263,15 @@ describe("request()", () => {
     expect(data).toEqual({ data: "fresh" });
     expect(mockFetch).toHaveBeenCalledTimes(3);
 
-    // First call had old token
-    expect(mockFetch.mock.calls[0][1].headers.get("Authorization")).toBe(
-      "Bearer expired-jwt",
+    expect(mockFetch.mock.calls[0][1].headers.get("Authorization")).toBeNull();
+    expect(mockFetch.mock.calls[1][1]).toEqual(
+      expect.objectContaining({ method: "POST", credentials: "include" }),
     );
-    // Retry had new token
-    expect(mockFetch.mock.calls[2][1].headers.get("Authorization")).toBe(
-      "Bearer new-jwt-token",
-    );
-    // Token was updated in storage
-    expect(lsMock.getItem("auth-token")).toBe("new-jwt-token");
+    expect(mockFetch.mock.calls[1][1].body).toBeUndefined();
+    expect(mockFetch.mock.calls[2][1].headers.get("Authorization")).toBeNull();
+    expect(getAccessToken()).toBe("new-jwt-token");
+    expect(lsMock.getItem("auth-token")).toBeNull();
+    expect(lsMock.getItem("refresh-token")).toBeNull();
   });
 
   it("adopts a refresh completed by another tab", async () => {
@@ -283,8 +285,7 @@ describe("request()", () => {
     setTokens("expired-jwt", "shared-refresh-token");
 
     const winner = setTimeout(() => {
-      lsMock.setItem("auth-token", "winner-access-token");
-      lsMock.setItem("refresh-token", "winner-refresh-token");
+      lsMock.setItem("auth-refresh-event", Date.now().toString());
     }, 25);
 
     const data = await request<{ data: string }>("/api/data");
@@ -292,17 +293,14 @@ describe("request()", () => {
 
     expect(data).toEqual({ data: "fresh" });
     expect(mockFetch).toHaveBeenCalledTimes(3);
-    expect(mockFetch.mock.calls[2][1].headers.get("Authorization")).toBe(
-      "Bearer winner-access-token",
-    );
-    expect(lsMock.getItem("auth-token")).toBe("winner-access-token");
-    expect(lsMock.getItem("refresh-token")).toBe("winner-refresh-token");
+    expect(mockFetch.mock.calls[2][1].headers.get("Authorization")).toBeNull();
+    expect(lsMock.getItem("auth-token")).toBeNull();
+    expect(lsMock.getItem("refresh-token")).toBeNull();
   });
 
   it("does not rotate again when another tab already updated storage", async () => {
     mockFetch.mockImplementationOnce(async () => {
-      lsMock.setItem("auth-token", "winner-access-token");
-      lsMock.setItem("refresh-token", "winner-refresh-token");
+      setAccessToken("winner-access-token");
       return mockResponse({ message: "Unauthorized" }, { status: 401 });
     });
     mockFetch.mockResolvedValueOnce(mockResponse({ data: "fresh" }));
@@ -312,9 +310,7 @@ describe("request()", () => {
 
     expect(data).toEqual({ data: "fresh" });
     expect(mockFetch).toHaveBeenCalledTimes(2);
-    expect(mockFetch.mock.calls[1][1].headers.get("Authorization")).toBe(
-      "Bearer winner-access-token",
-    );
+    expect(mockFetch.mock.calls[1][1].headers.get("Authorization")).toBeNull();
   });
 
   // ── 401 → refresh failure → clear session + redirect ───────────────────
@@ -370,13 +366,17 @@ describe("request()", () => {
     expect(locationHref).toContain(encodeURIComponent(resumeId));
   });
 
-  it("clears session and redirects when no refresh token exists", async () => {
+  it("clears session and redirects when the refresh cookie is rejected", async () => {
     // First call: 401
     mockFetch.mockResolvedValueOnce(
       mockResponse({ message: "Unauthorized" }, { status: 401 }),
     );
+    // Cookie refresh call: 401
+    mockFetch.mockResolvedValueOnce(
+      mockResponse({ message: "Invalid" }, { status: 401 }),
+    );
 
-    setTokens("expired-token"); // no refresh token
+    setTokens("expired-token");
 
     await expect(request("/api/secret")).rejects.toMatchObject({
       name: "ApiError",
@@ -403,8 +403,9 @@ describe("request()", () => {
       kind: "server",
     });
 
-    expect(lsMock.getItem("auth-token")).toBe("access-token");
-    expect(lsMock.getItem("refresh-token")).toBe("refresh-token");
+    expect(getAccessToken()).toBe("access-token");
+    expect(lsMock.getItem("auth-token")).toBeNull();
+    expect(lsMock.getItem("refresh-token")).toBeNull();
   });
 
   it("does not attempt refresh for anonymous requests", async () => {
@@ -426,7 +427,7 @@ describe("request()", () => {
 });
 
 describe("refreshSession()", () => {
-  it("uses the canonical refresh endpoint and stores the new access token", async () => {
+  it("uses the cookie refresh endpoint and keeps the new access token in memory", async () => {
     setTokens("expired-jwt", "valid-refresh-token");
     mockFetch.mockResolvedValueOnce(
       mockResponse({ access_token: "refreshed-jwt" }),
@@ -438,20 +439,19 @@ describe("refreshSession()", () => {
       `${API_BASE}/api/v1/auth/refresh`,
       expect.objectContaining({ method: "POST" }),
     );
-    expect(lsMock.getItem("auth-token")).toBe("refreshed-jwt");
+    expect(getAccessToken()).toBe("refreshed-jwt");
+    expect(lsMock.getItem("auth-token")).toBeNull();
+    expect(mockFetch.mock.calls[0][1].body).toBeUndefined();
   });
 
-  it("rejects asynchronously when no refresh token exists", async () => {
-    setTokens("access-token");
+  it("attempts cookie refresh even when no token is available in JavaScript", async () => {
+    setTokens("");
+    mockFetch.mockResolvedValueOnce(mockResponse({ access_token: "new-token" }));
     const pending = refreshSession();
 
     expect(pending).toBeInstanceOf(Promise);
-    await expect(pending).rejects.toMatchObject({
-      name: "RefreshError",
-      status: null,
-      definitive: true,
-    });
-    expect(mockFetch).not.toHaveBeenCalled();
+    await expect(pending).resolves.toBeUndefined();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
   it("deduplicates concurrent refreshes", async () => {
@@ -484,20 +484,21 @@ describe("refreshSession()", () => {
     resolveRefresh(mockResponse({ access_token: "stale-jwt" }));
 
     await expect(pending).rejects.toBeInstanceOf(RefreshInvalidatedError);
-    expect(lsMock.getItem("auth-token")).toBe("old-access-jwt");
+    expect(getAccessToken()).toBe("old-access-jwt");
   });
 });
 
 // ── clearSession ────────────────────────────────────────────────────────────
 
 describe("clearSession()", () => {
-  it("removes both tokens synchronously and best-effort revokes the server session", async () => {
+  it("clears in-memory and legacy tokens, then best-effort revokes the cookie session", async () => {
     mockFetch.mockResolvedValueOnce(mockResponse({ message: "Logged out" }));
     setTokens("access", "refresh");
 
     const result = clearSession();
 
     expect(result.ok).toBe(true);
+    expect(getAccessToken()).toBeNull();
     expect(lsMock.getItem("auth-token")).toBeNull();
     expect(lsMock.getItem("refresh-token")).toBeNull();
 
@@ -519,6 +520,7 @@ describe("clearSession()", () => {
     const result = clearSession();
 
     expect(result.ok).toBe(true);
+    expect(getAccessToken()).toBeNull();
     expect(lsMock.getItem("auth-token")).toBeNull();
     expect(lsMock.getItem("refresh-token")).toBeNull();
   });

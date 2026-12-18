@@ -9,10 +9,17 @@ describe('sitemap', () => {
 
   it('lists only public pages', () => {
     const urls = sitemap().map((e) => e.url);
+    const paths = urls.map((url) => new URL(url).pathname);
+    expect(paths).not.toContain('/');
+    expect(paths.every((path) =>
+      ['/login', '/register', '/forgot-password'].some((publicPath) =>
+        path.endsWith(publicPath),
+      ),
+    )).toBe(true);
     for (const protectedPath of ['/documents', '/settings', '/dashboard']) {
-      expect(urls.some((u) => u.endsWith(protectedPath))).toBe(false);
+      expect(paths.some((path) => path.endsWith(protectedPath))).toBe(false);
     }
-    expect(urls.some((u) => u.endsWith('/login'))).toBe(true);
+    expect(paths.some((path) => path.endsWith('/login'))).toBe(true);
   });
 
   it('takes the base URL from NEXT_PUBLIC_SITE_URL', () => {

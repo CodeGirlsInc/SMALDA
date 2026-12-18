@@ -41,11 +41,10 @@ describe("uploadWithProgress", () => {
     const seen: number[] = [];
     const { promise } = uploadWithProgress("/u", new FormData(), {
       onProgress: (p) => seen.push(p),
-      token: "tok",
     });
     const xhr = FakeXhr.last;
     expect(xhr.withCredentials).toBe(true);
-    expect(xhr.headers.Authorization).toBe("Bearer tok");
+    expect(xhr.headers.Authorization).toBeUndefined();
 
     xhr.upload.onprogress?.({ lengthComputable: true, loaded: 25, total: 100 });
     xhr.upload.onprogress?.({ lengthComputable: true, loaded: 100, total: 100 });

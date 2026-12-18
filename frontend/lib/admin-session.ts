@@ -1,8 +1,8 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { apiUrl } from "@/lib/api-config";
+import { ACCESS_COOKIE_NAME } from "@/lib/auth-cookie";
 
-const SESSION_COOKIE = "smalda_access_token";
 const ADMIN_CHECK_TIMEOUT_MS = 5000;
 
 export interface ServerAdminSession {
@@ -26,7 +26,7 @@ async function checkAdminSession(): Promise<SessionCheck> {
   let token: string | undefined;
   try {
     const cookieStore = await cookies();
-    token = cookieStore.get(SESSION_COOKIE)?.value;
+    token = cookieStore.get(ACCESS_COOKIE_NAME)?.value;
   } catch {
     return { kind: "unavailable" };
   }
@@ -40,7 +40,7 @@ async function checkAdminSession(): Promise<SessionCheck> {
       method: "GET",
       headers: {
         Accept: "application/json",
-        Cookie: `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
+        Cookie: `${ACCESS_COOKIE_NAME}=${encodeURIComponent(token)}`,
       },
       cache: "no-store",
       signal: controller.signal,

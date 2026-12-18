@@ -9,6 +9,10 @@ import { ApiError, request } from "@/lib/api-client";
 import { apiUrl } from "@/lib/api-config";
 import { stellarTxUrl } from "@/lib/stellar";
 import { useDocumentStatusSocket } from "@/hooks/useDocumentStatusSocket";
+import {
+  normalizeDocumentStatus,
+  type DocumentStatus,
+} from "@/lib/schemas/document";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -20,7 +24,7 @@ interface DocumentSummary {
   id: string;
   title: string;
   fileHash: string;
-  status: string;
+  status: DocumentStatus;
 }
 
 interface VerificationRecord {
@@ -422,11 +426,15 @@ export default function VerifyPage() {
     request<DocumentSummary>(documentPath(docId))
       .then((data) => {
         // If already verified, redirect back to detail page
-        if (data.status === "VERIFIED") {
+        const document = {
+          ...data,
+          status: normalizeDocumentStatus(data.status),
+        };
+        if (document.status === "verified") {
           router.replace(`/documents/${docId}`);
           return;
         }
-        setDoc(data);
+        setDoc(document);
       })
       .catch((err) =>
         setLoadError(

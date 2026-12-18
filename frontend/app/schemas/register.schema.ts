@@ -1,12 +1,7 @@
 import { z } from "zod";
+import { passwordPolicy } from "@/lib/schemas/auth";
 
-export const passwordSchema = z
-  .string()
-  .min(8, "auth.register.errors.passwordMin")
-  .regex(/[A-Z]/, "auth.register.errors.passwordUppercase")
-  .regex(/[a-z]/, "auth.register.errors.passwordLowercase")
-  .regex(/[0-9]/, "auth.register.errors.passwordNumber")
-  .regex(/[^A-Za-z0-9]/, "auth.register.errors.passwordSpecial");
+export const passwordSchema = passwordPolicy;
 
 export const registerSchema = z
   .object({
