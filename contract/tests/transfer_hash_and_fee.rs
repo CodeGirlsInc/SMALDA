@@ -137,15 +137,13 @@ async fn transfer_history_is_found_regardless_of_the_hex_case_in_the_url() {
     let lowercase: Vec<TransferRecord> = server
         .get(&format!("/v1/transfer/{}", hash))
         .await
-        .json::<Vec<TransferRecord>>()
-        .unwrap();
+        .json::<Vec<TransferRecord>>();
     assert_eq!(lowercase.len(), 1, "lowercase lookup should find the record");
 
     let uppercase: Vec<TransferRecord> = server
         .get(&format!("/v1/transfer/{}", hash.to_uppercase()))
         .await
-        .json::<Vec<TransferRecord>>()
-        .unwrap();
+        .json::<Vec<TransferRecord>>();
     assert_eq!(
         uppercase.len(),
         1,
