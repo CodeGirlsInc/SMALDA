@@ -1,7 +1,6 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { WinstonModule } from 'nest-winston';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { ScheduleModule } from '@nestjs/schedule';
 import { APP_GUARD } from '@nestjs/core';
@@ -11,7 +10,7 @@ import { AppService } from './app.service';
 import { AccessLogsModule } from './access-logs/access-logs.module';
 import { ActivityTrackerModule } from './activity-tracker/activity-tracker.module';
 import { AuthModule } from './auth/auth.module';
-import { buildWinstonOptions } from './common/logger.config';
+import { buildWinstonModule } from './common/logger.config';
 import { LoggerMiddleware } from './common/middleware/logger.middleware';
 import { CorrelationIdMiddleware } from './common/correlation/correlation-id.middleware';
 import { DocumentsModule } from './documents/documents.module';
@@ -59,7 +58,7 @@ import { NotificationsModule } from './notifications/notifications.module';
         ),
       inject: [ConfigService],
     }),
-    WinstonModule.forRoot(buildWinstonOptions),
+    buildWinstonModule(),
     AuthModule,
     UsersModule,
     DocumentsModule,
