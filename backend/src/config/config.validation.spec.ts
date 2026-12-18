@@ -87,6 +87,102 @@ describe('ConfigValidationSchema', () => {
     });
   });
 
+  describe('optional OAuth (#1728)', () => {
+    const oauthKeys = [
+      'GOOGLE_CLIENT_ID',
+      'GOOGLE_CLIENT_SECRET',
+      'GITHUB_CLIENT_ID',
+      'GITHUB_CLIENT_SECRET',
+    ];
+
+    function withoutOAuth(): Record<string, string> {
+      const env = validEnv();
+      for (const key of oauthKeys) delete env[key];
+      return env;
+    }
+
+    it('passes with every OAuth variable unset', () => {
+      expect(validate(withoutOAuth()).error).toBeUndefined();
+    });
+
+    it('passes with every OAuth variable empty', () => {
+      const env = withoutOAuth();
+      for (const key of oauthKeys) env[key] = '';
+      expect(validate(env).error).toBeUndefined();
+    });
+
+    it('passes in production with OAuth unset and no flag', () => {
+      const env = withoutOAuth();
+      env.NODE_ENV = 'production';
+      env.STELLAR_NETWORK = 'Public Global Stellar Network ; September 2015';
+      expect(validate(env).error).toBeUndefined();
+    });
+
+    it('allows one provider to be configured and the other left off', () => {
+      const env = withoutOAuth();
+      env.GOOGLE_CLIENT_ID = 'google-id';
+      env.GOOGLE_CLIENT_SECRET = 'google-secret';
+      expect(validate(env).error).toBeUndefined();
+    });
+
+    it.each([
+      ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'],
+      ['GOOGLE_CLIENT_SECRET', 'GOOGLE_CLIENT_ID'],
+      ['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET'],
+      ['GITHUB_CLIENT_SECRET', 'GITHUB_CLIENT_ID'],
+    ])('rejects %s set without %s', (present, absent) => {
+      const env = withoutOAuth();
+      env[present] = 'value';
+      const { error } = validate(env);
+      expect(error).toBeDefined();
+      expect(error!.message).toContain(present);
+      expect(error!.message).toContain(absent);
+      expect(error!.message).toContain('must be set together');
+    });
+
+    it('defaults REQUIRE_OAUTH to false', () => {
+      const { value } = validate(withoutOAuth());
+      expect(value.REQUIRE_OAUTH).toBe(false);
+    });
+
+    it.each(oauthKeys)(
+      'rejects a missing %s when REQUIRE_OAUTH=true',
+      (missing) => {
+        const env = validEnv();
+        env.REQUIRE_OAUTH = 'true';
+        delete env[missing];
+        const { error } = validate(env);
+        expect(error).toBeDefined();
+        expect(error!.message).toContain(missing);
+      },
+    );
+
+    it('rejects empty credentials when REQUIRE_OAUTH=true', () => {
+      const env = withoutOAuth();
+      env.REQUIRE_OAUTH = 'true';
+      for (const key of oauthKeys) env[key] = '';
+      const { error } = validate(env);
+      expect(error).toBeDefined();
+      expect(error!.message).toContain('GOOGLE_CLIENT_ID');
+    });
+
+    it('accepts REQUIRE_OAUTH=true when every credential is set', () => {
+      const env = validEnv();
+      env.REQUIRE_OAUTH = 'true';
+      expect(validate(env).error).toBeUndefined();
+    });
+
+    it('rejects a placeholder OAuth value in production', () => {
+      const env = validEnv();
+      env.NODE_ENV = 'production';
+      env.STELLAR_NETWORK = 'Public Global Stellar Network ; September 2015';
+      env.GOOGLE_CLIENT_ID = 'your-google-client-id';
+      const { error } = validate(env);
+      expect(error).toBeDefined();
+      expect(error!.message).toContain('Placeholder value detected');
+    });
+  });
+
   describe('missing required keys', () => {
     it('should reject when STELLAR_SECRET_KEY is missing', () => {
       const env = validEnv();
@@ -166,38 +262,6 @@ describe('ConfigValidationSchema', () => {
       const { error } = validate(env);
       expect(error).toBeDefined();
       expect(error!.message).toContain('STELLAR_HORIZON_URL');
-    });
-
-    it('should reject when GOOGLE_CLIENT_ID is missing', () => {
-      const env = validEnv();
-      delete env.GOOGLE_CLIENT_ID;
-      const { error } = validate(env);
-      expect(error).toBeDefined();
-      expect(error!.message).toContain('GOOGLE_CLIENT_ID');
-    });
-
-    it('should reject when GOOGLE_CLIENT_SECRET is missing', () => {
-      const env = validEnv();
-      delete env.GOOGLE_CLIENT_SECRET;
-      const { error } = validate(env);
-      expect(error).toBeDefined();
-      expect(error!.message).toContain('GOOGLE_CLIENT_SECRET');
-    });
-
-    it('should reject when GITHUB_CLIENT_ID is missing', () => {
-      const env = validEnv();
-      delete env.GITHUB_CLIENT_ID;
-      const { error } = validate(env);
-      expect(error).toBeDefined();
-      expect(error!.message).toContain('GITHUB_CLIENT_ID');
-    });
-
-    it('should reject when GITHUB_CLIENT_SECRET is missing', () => {
-      const env = validEnv();
-      delete env.GITHUB_CLIENT_SECRET;
-      const { error } = validate(env);
-      expect(error).toBeDefined();
-      expect(error!.message).toContain('GITHUB_CLIENT_SECRET');
     });
 
     it('should reject when MAIL_HOST is missing', () => {

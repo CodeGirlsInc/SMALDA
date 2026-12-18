@@ -30,6 +30,30 @@ const notPlaceholder = Joi.string()
   });
 
 /**
+ * An OAuth client id or secret. Optional and may be empty, unless REQUIRE_OAUTH
+ * is true, in which case it must be a non-empty value. In production a value
+ * that is still a placeholder from .env.example is always rejected.
+ */
+function oauthCredential() {
+  return Joi.string()
+    .allow('')
+    .optional()
+    .when('REQUIRE_OAUTH', {
+      is: true,
+      then: Joi.string().invalid('').required(),
+    })
+    .when('NODE_ENV', {
+      is: 'production',
+      then: notPlaceholder,
+    });
+}
+
+const OAUTH_PROVIDERS = [
+  { label: 'GOOGLE', id: 'GOOGLE_CLIENT_ID', secret: 'GOOGLE_CLIENT_SECRET' },
+  { label: 'GITHUB', id: 'GITHUB_CLIENT_ID', secret: 'GITHUB_CLIENT_SECRET' },
+];
+
+/**
  * Joi schema that validates all required environment variables at startup.
  * The app will refuse to start with a clear error if anything is wrong.
  */
@@ -127,29 +151,19 @@ export const ConfigValidationSchema = Joi.object({
   AUTH_COOKIE_DOMAIN: Joi.string().allow('').optional(),
 
   // ── OAuth ──────────────────────────────────────────────────────────────────
-  GOOGLE_CLIENT_ID: Joi.string().when('NODE_ENV', {
-    is: 'production',
-    then: notPlaceholder.required(),
-    otherwise: Joi.string().required(),
-  }),
-  GOOGLE_CLIENT_SECRET: Joi.string().when('NODE_ENV', {
-    is: 'production',
-    then: notPlaceholder.required(),
-    otherwise: Joi.string().required(),
-  }),
-  GOOGLE_CALLBACK_URL: Joi.string().uri().required(),
+  // OAuth sign-in is optional. A provider is enabled only when BOTH its client
+  // id and client secret are set; otherwise its strategy is not registered and
+  // its routes answer 404. Set REQUIRE_OAUTH=true (for example in production) to
+  // make the app refuse to start unless every provider is fully configured.
+  REQUIRE_OAUTH: Joi.boolean().default(false),
 
-  GITHUB_CLIENT_ID: Joi.string().when('NODE_ENV', {
-    is: 'production',
-    then: notPlaceholder.required(),
-    otherwise: Joi.string().required(),
-  }),
-  GITHUB_CLIENT_SECRET: Joi.string().when('NODE_ENV', {
-    is: 'production',
-    then: notPlaceholder.required(),
-    otherwise: Joi.string().required(),
-  }),
-  GITHUB_CALLBACK_URL: Joi.string().uri().required(),
+  GOOGLE_CLIENT_ID: oauthCredential(),
+  GOOGLE_CLIENT_SECRET: oauthCredential(),
+  GOOGLE_CALLBACK_URL: Joi.string().uri().allow('').optional(),
+
+  GITHUB_CLIENT_ID: oauthCredential(),
+  GITHUB_CLIENT_SECRET: oauthCredential(),
+  GITHUB_CALLBACK_URL: Joi.string().uri().allow('').optional(),
 
   // ── Mail ───────────────────────────────────────────────────────────────────
   MAIL_HOST: Joi.string().required(),
@@ -213,6 +227,19 @@ export const ConfigValidationSchema = Joi.object({
 
   // ── Date parsing ──────────────────────────────────────────────────────────
   DATE_ORDER: Joi.string().valid('DMY', 'MDY').default('DMY'),
+}).custom((value, helpers) => {
+  // A client id without its secret (or the reverse) is a half-configured
+  // provider: fail loudly instead of silently leaving it disabled.
+  for (const { id, secret } of OAUTH_PROVIDERS) {
+    const hasId = Boolean(String(value[id] ?? '').trim());
+    const hasSecret = Boolean(String(value[secret] ?? '').trim());
+    if (hasId !== hasSecret) {
+      return helpers.message({
+        custom: `${id} and ${secret} must be set together (or both left empty to disable that provider)`,
+      });
+    }
+  }
+  return value;
 });
 
 const REDACTED = '[REDACTED]';
