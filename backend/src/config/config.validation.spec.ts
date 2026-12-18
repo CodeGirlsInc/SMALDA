@@ -35,6 +35,7 @@ function validEnv(): Record<string, string> {
     MAIL_USER: 'user@example.com',
     MAIL_PASSWORD: 'mailpass',
     MAIL_FROM: 'no-reply@example.com',
+    ENCRYPTION_SECRET: 'e'.repeat(32),
   };
 }
 
