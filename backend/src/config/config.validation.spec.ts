@@ -57,6 +57,36 @@ describe('ConfigValidationSchema', () => {
     });
   });
 
+  describe('DATABASE_URL override (#1725)', () => {
+    it('accepts a postgres URL', () => {
+      const env = validEnv();
+      env.DATABASE_URL = 'postgresql://u:p@localhost:5432/smalda';
+      expect(validate(env).error?.message ?? '').not.toContain('DATABASE_URL');
+    });
+
+    it('accepts an empty DATABASE_URL', () => {
+      const env = validEnv();
+      env.DATABASE_URL = '';
+      expect(validate(env).error?.message ?? '').not.toContain('DATABASE_URL');
+    });
+
+    it('rejects a non-postgres scheme', () => {
+      const env = validEnv();
+      env.DATABASE_URL = 'mysql://u:p@localhost:3306/smalda';
+      const { error } = validate(env);
+      expect(error).toBeDefined();
+      expect(error!.message).toContain('DATABASE_URL');
+    });
+
+    it('still requires the discrete values when DATABASE_URL is set', () => {
+      const env = validEnv();
+      env.DATABASE_URL = 'postgresql://u:p@localhost:5432/smalda';
+      delete env.DATABASE_HOST;
+      const { error } = validate(env);
+      expect(error!.message).toContain('DATABASE_HOST');
+    });
+  });
+
   describe('missing required keys', () => {
     it('should reject when STELLAR_SECRET_KEY is missing', () => {
       const env = validEnv();

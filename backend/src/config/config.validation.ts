@@ -42,6 +42,13 @@ export const ConfigValidationSchema = Joi.object({
   METRICS_TOKEN: Joi.string().allow('').optional(),
 
   // ── Database ───────────────────────────────────────────────────────────────
+  // TypeORM is built from the discrete DATABASE_* values below. DATABASE_URL is
+  // an optional override (it wins when set) and is validated here too, so the
+  // validation schema and the connection code read the same variables.
+  DATABASE_URL: Joi.string()
+    .uri({ scheme: ['postgres', 'postgresql'] })
+    .allow('')
+    .optional(),
   DATABASE_HOST: Joi.string().required(),
   DATABASE_PORT: Joi.number().positive().default(5432),
   DATABASE_USER: Joi.string().required(),
@@ -206,6 +213,7 @@ const SECRET_CONFIG_KEYS = new Set([
   'STELLAR_SECRET_KEY',
   'JWT_SECRET',
   'JWT_REFRESH_SECRET',
+  'DATABASE_URL',
   'DATABASE_PASSWORD',
   'REDIS_PASSWORD',
   'MAIL_PASSWORD',

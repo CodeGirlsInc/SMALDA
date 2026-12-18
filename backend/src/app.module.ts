@@ -25,6 +25,7 @@ import { DisputeModule } from './dispute/dispute.module';
 import { ExternalValidationModule } from './external-validation/external-validation.module';
 import { HealthModule } from './health/health.module';
 import { ConfigValidationSchema } from './config/config.validation';
+import { typeOrmConnection } from './config/env-extras.util';
 
 import { MetricsModule } from './metrics/metrics.module';
 import { QueueObservabilityModule } from './queue/queue-observability.module';
@@ -42,7 +43,7 @@ import { NotificationsModule } from './notifications/notifications.module';
     TypeOrmModule.forRootAsync({
       useFactory: (configService: ConfigService) => ({
         type: 'postgres',
-        url: configService.get('DATABASE_URL'),
+        ...typeOrmConnection((key) => configService.get<string>(key)),
         entities: [__dirname + '/**/*.entity{.ts,.js}'],
         synchronize: configService.get('NODE_ENV') !== 'production',
       }),
