@@ -65,12 +65,23 @@ async function copyToClipboard(text: string): Promise<void> {
   document.body.removeChild(textarea);
 }
 
+function getLocalDateString(): string {
+  const today = new Date();
+  const month = String(today.getMonth() + 1).padStart(2, "0");
+  const day = String(today.getDate()).padStart(2, "0");
+  return `${today.getFullYear()}-${month}-${day}`;
+}
+
 // ---------------------------------------------------------------------------
 // Generate modal
 // ---------------------------------------------------------------------------
 
 interface GenerateModalProps {
-  onGenerate: (name: string) => Promise<void>;
+  onGenerate: (
+    name: string,
+    scopes: string[],
+    expiresAt: string | null,
+  ) => Promise<void>;
   onClose: () => void;
   isLoading: boolean;
   error: string | null;
@@ -78,6 +89,8 @@ interface GenerateModalProps {
 
 function GenerateModal({ onGenerate, onClose, isLoading, error }: GenerateModalProps) {
   const [name, setName] = useState("");
+  const [includeExportScope, setIncludeExportScope] = useState(true);
+  const [expiresAt, setExpiresAt] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { inputRef.current?.focus(); }, []);
@@ -108,6 +121,39 @@ function GenerateModal({ onGenerate, onClose, isLoading, error }: GenerateModalP
             autoComplete="off"
           />
         </div>
+        <fieldset className="space-y-2">
+          <legend className="block text-sm font-medium text-gray-700">
+            Permissions
+          </legend>
+          <label className="flex items-start gap-2 text-sm text-gray-700">
+            <input
+              type="checkbox"
+              checked={includeExportScope}
+              onChange={(e) => setIncludeExportScope(e.target.checked)}
+              className="mt-1"
+            />
+            <span>
+              <span className="font-medium">Export account data</span>
+              <span className="block text-xs text-gray-500">
+                Allows downloading your profile and document metadata via the
+                data export API.
+              </span>
+            </span>
+          </label>
+        </fieldset>
+        <div>
+          <label htmlFor="key-expires-at" className="block text-sm font-medium text-gray-700 mb-1">
+            Expiry date <span className="font-normal text-gray-500">(optional)</span>
+          </label>
+          <input
+            id="key-expires-at"
+            type="date"
+            value={expiresAt}
+            min={getLocalDateString()}
+            onChange={(e) => setExpiresAt(e.target.value)}
+            className="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
         {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
         <div className="flex gap-3 justify-end">
           <button
@@ -118,7 +164,13 @@ function GenerateModal({ onGenerate, onClose, isLoading, error }: GenerateModalP
             Cancel
           </button>
           <button
-            onClick={() => onGenerate(name.trim())}
+            onClick={() =>
+              onGenerate(
+                name.trim(),
+                includeExportScope ? ["export"] : [],
+                expiresAt || null,
+              )
+            }
             disabled={!name.trim() || isLoading}
             className="px-4 py-2 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
@@ -277,18 +329,31 @@ export default function ApiKeysPage() {
 
   // ── Generate ───────────────────────────────────────────────────────────────
 
-  async function handleGenerate(name: string) {
+  async function handleGenerate(
+    name: string,
+    scopes: string[],
+    expiryDate: string | null,
+  ) {
     setGenerating(true);
     setGenerateError(null);
+    const expiresAt = expiryDate
+      ? new Date(`${expiryDate}T23:59:59.999Z`).toISOString()
+      : null;
     try {
       const json = await request<CreatedApiKeyResponse | null>(apiUrl("/users/me/api-keys"), {
         method: "POST",
-        body: { name },
+        body: {
+          name,
+          scopes,
+          ...(expiresAt ? { expiresAt } : {}),
+        },
       });
       const created = json?.data ?? json ?? {};
       const record: ApiKey = toApiKey({
         ...(created.record ?? created),
         name: created.record?.name ?? created.name ?? name,
+        scopes: created.record?.scopes ?? created.scopes ?? scopes,
+        expiresAt: created.record?.expiresAt ?? created.expiresAt ?? expiresAt,
         lastUsedAt: null,
         status: "active",
       });

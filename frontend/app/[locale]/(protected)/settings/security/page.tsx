@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
 import { ApiError, clearSession, request } from "@/lib/api-client";
 import { apiUrl } from "@/lib/api-config";
+import { getRefreshToken } from "@/lib/session";
 import { passwordSchema } from "@/app/schemas/register.schema";
 
 // ─────────────────────────────────────────────
@@ -24,12 +25,7 @@ interface Session extends AuthSession {
 
 function getCurrentSessionId(): string | null {
   if (typeof window === "undefined") return null;
-  let token: string | null;
-  try {
-    token = window.localStorage.getItem("refresh-token");
-  } catch {
-    return null;
-  }
+  const token = getRefreshToken();
   if (!token) return null;
 
   const parts = token.split(".");

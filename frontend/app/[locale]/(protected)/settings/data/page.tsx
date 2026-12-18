@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { requestBlob } from "@/lib/api-client";
+import { clearSession, request, requestBlob } from "@/lib/api-client";
 import { apiUrl } from "@/lib/api-config";
 
 // ---------------------------------------------------------------------------
@@ -59,7 +59,7 @@ function DeleteConfirmationModal({
   }, []);
 
   const canSubmit =
-    confirmText === "DELETE" && password.length > 0 && !isLoading && !error;
+    confirmText === "DELETE" && password.length > 0 && !isLoading;
 
   return (
     <div
@@ -73,12 +73,14 @@ function DeleteConfirmationModal({
           id="delete-modal-title"
           className="text-xl font-semibold text-red-700"
         >
-          Confirm account deletion
+          Confirm data erasure
         </h2>
 
         <p className="text-sm text-gray-700">
           This action is <strong>permanent and irreversible</strong>. All your
-          documents, verifications, and personal data will be deleted.
+          documents, verification and dispute records, API keys, sessions, and
+          personal data will be deleted or anonymized. Access logs are retained
+          for security and audit purposes.
         </p>
 
         <div>
@@ -137,7 +139,7 @@ function DeleteConfirmationModal({
             disabled={!canSubmit}
             className="px-4 py-2 text-sm bg-red-600 text-white rounded hover:bg-red-700 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-red-500"
           >
-            {isLoading ? "Deleting…" : "Delete my account"}
+            {isLoading ? "Erasing…" : "Erase my data"}
           </button>
         </div>
       </div>
@@ -190,15 +192,47 @@ export default function SettingsDataPage() {
 
   // ── Deletion state ─────────────────────────────────────────────────────────
   const [showModal, setShowModal] = useState(false);
+  const [isErasing, setIsErasing] = useState(false);
+  const [eraseError, setEraseError] = useState<string | null>(null);
+
+  const handleEraseData = async (password: string) => {
+    setIsErasing(true);
+    setEraseError(null);
+    try {
+      await request(apiUrl("/users/me/data"), {
+        method: "DELETE",
+        body: { password },
+      });
+      const session = clearSession({ revoke: false });
+      if (!session.ok) {
+        setEraseError(
+          "Your data was erased, but your local session could not be cleared. Please clear browser storage and sign in again.",
+        );
+        setIsErasing(false);
+        return;
+      }
+      window.location.href = "/login";
+    } catch (err: unknown) {
+      setEraseError(
+        err instanceof Error
+          ? err.message
+          : "Could not erase your data. Please check your password and try again.",
+      );
+      setIsErasing(false);
+    }
+  };
 
   return (
     <>
       {showModal && (
         <DeleteConfirmationModal
-          onConfirm={() => {}}
-          onCancel={() => setShowModal(false)}
-          isLoading={false}
-          error="Account deletion is temporarily unavailable. Please try again later."
+          onConfirm={handleEraseData}
+          onCancel={() => {
+            setShowModal(false);
+            setEraseError(null);
+          }}
+          isLoading={isErasing}
+          error={eraseError}
         />
       )}
 
@@ -266,7 +300,7 @@ export default function SettingsDataPage() {
             id="deletion-heading"
             className="text-lg font-semibold text-red-700"
           >
-            Delete my account
+            Erase my data
           </h2>
 
           <div
@@ -275,22 +309,21 @@ export default function SettingsDataPage() {
           >
             <p className="font-semibold">Warning — this cannot be undone</p>
             <ul className="list-disc list-inside space-y-1 text-red-700">
-              <li>All uploaded documents will be permanently deleted</li>
-              <li>All verification records will be removed</li>
-              <li>Your profile and account credentials will be erased</li>
-              <li>You will be logged out immediately</li>
+              <li>Your documents, verification and dispute records, and API keys will be deleted</li>
+              <li>Your profile will be anonymized and active sessions removed</li>
+              <li>Access logs are retained for security and audit purposes</li>
+              <li>You will be signed out after the erasure completes</li>
             </ul>
           </div>
 
-          <p className="text-sm text-gray-700" role="status">
-            Account deletion is temporarily unavailable. No data will be deleted.
-          </p>
-
           <button
-            onClick={() => setShowModal(true)}
+            onClick={() => {
+              setEraseError(null);
+              setShowModal(true);
+            }}
             className="bg-red-600 text-white px-4 py-2 rounded text-sm hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500"
           >
-            Review deletion request
+            Erase my data…
           </button>
         </section>
       </main>
