@@ -31,6 +31,8 @@ export class DocumentsService {
   findByFileHash(fileHash: string, ownerId?: string): Promise<Document | null> {
     return this.documentRepository.findOne({
       where: Object.assign({ fileHash }, ownerId ? { ownerId } : {}),
+      // Several owners may hold the same file; the first registration wins.
+      order: { createdAt: 'ASC' },
     });
   }
 
@@ -118,7 +120,7 @@ export class DocumentsService {
 
   async revokeAccess(id: string): Promise<Document | null> {
     await this.documentRepository.update(id, {
-      status: DocumentStatus.REJECTED,
+      status: DocumentStatus.REVOKED,
       archived: true,
     });
     return this.findById(id);

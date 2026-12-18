@@ -27,10 +27,19 @@ import {
 } from '../common/correlation/correlation-id.storage';
 import { shouldSkipAnchor, anchorOnce } from '../verification/anchor-guard.util';
 
+/** Statuses analysis may update; a revoked or verified document keeps its own. */
+const ANALYZABLE_STATUSES: DocumentStatus[] = [
+  DocumentStatus.PENDING,
+  DocumentStatus.ANALYZING,
+  DocumentStatus.ANALYZED,
+  DocumentStatus.FLAGGED,
+  DocumentStatus.FAILED_ANALYSIS,
+];
+
 @Injectable()
 export class DocumentProcessor implements OnModuleDestroy {
   private readonly logger = new Logger(DocumentProcessor.name);
-  private readonly worker: Worker;
+  private readonly worker: Worker | undefined;
 
   constructor(
     private readonly queueService: QueueService,
@@ -44,6 +53,13 @@ export class DocumentProcessor implements OnModuleDestroy {
     private readonly metricsService: MetricsService,
     @Optional() private readonly notificationsService?: NotificationsService,
   ) {
+    // Read here, not at import time, so values from .env are already loaded.
+    if (process.env.QUEUE_WORKER_ENABLED === 'false') {
+      this.logger.log('Document worker disabled via QUEUE_WORKER_ENABLED env var');
+      this.worker = undefined;
+      return;
+    }
+
     const connection = this.queueService.getConnectionOptions();
     this.worker = new Worker(
       this.queueService.queueName,
@@ -123,6 +139,14 @@ export class DocumentProcessor implements OnModuleDestroy {
       return;
     }
 
+    // Only process documents that are in analyzable states
+    if (!ANALYZABLE_STATUSES.includes(document.status)) {
+      this.logger.warn(
+        `Document ${documentId} status "${document.status}" cannot be re-analyzed. Allowed statuses: ${ANALYZABLE_STATUSES.join(', ')}`,
+      );
+      return;
+    }
+
     const prevStatus = document.status;
 
     if (prevStatus === DocumentStatus.PENDING) {
@@ -143,7 +167,17 @@ export class DocumentProcessor implements OnModuleDestroy {
     if (result.score >= getRiskThresholds().medium) {
       newStatus = DocumentStatus.FLAGGED;
     } else {
-      newStatus = DocumentStatus.VERIFIED;
+      // VERIFIED requires a confirmed Stellar anchor (see handleAnchor).
+      newStatus = DocumentStatus.ANALYZED;
+    }
+
+    // The document may have been revoked while the analysis was running.
+    const current = await this.documentsService.findById(documentId);
+    if (!current || !ANALYZABLE_STATUSES.includes(current.status)) {
+      this.logger.warn(
+        `Document ${documentId} changed state during analysis; leaving its status as is`,
+      );
+      return;
     }
 
     await this.documentsService.updateStatus(documentId, newStatus);
@@ -264,6 +298,7 @@ export class DocumentProcessor implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
+    if (!this.worker) return;
     await this.worker?.close();
   }
 }

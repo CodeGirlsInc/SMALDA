@@ -35,6 +35,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { User, UserRole } from '../users/entities/user.entity';
 import { QueueService } from '../queue/queue.service';
 import { VerificationService } from '../verification/verification.service';
+import { VerificationStatus } from '../verification/entities/verification-record.entity';
 import { VerificationCacheService } from '../verification/verification-cache.service';
 import { AccessLogsService } from '../access-logs/access-logs.service';
 import { MetricsService } from '../metrics/metrics.service';
@@ -43,7 +44,6 @@ import { FileValidationPipe } from './pipes/file-validation.pipe';
 import { ListDocumentsDto } from './dto/list-documents.dto';
 import { UploadDocumentDto } from './dto/upload-document.dto';
 import { DocumentResponseDto } from './dto/document-response.dto';
-import { CreateDocumentDto } from './dto/create-document.dto';
 import { UpdateDocumentLocationDto } from './dto/update-document-location.dto';
 import {
   DOCUMENT_ALLOWED_MIME_TYPES,
@@ -96,7 +96,6 @@ export class DocumentsController {
     @Body() dto: UploadDocumentDto,
     @Req() req: Request & { user?: User },
     @Res() res: Response,
-    @Body() body: CreateDocumentDto = {},
   ) {
     if (!file) {
       throw new BadRequestException('File is required');
@@ -108,8 +107,8 @@ export class DocumentsController {
     }
 
     const coordinates = this.parseCoordinates(
-      body?.latitude,
-      body?.longitude,
+      dto?.latitude,
+      dto?.longitude,
     );
 
     const userQuota =
@@ -137,7 +136,7 @@ export class DocumentsController {
       document = await this.documentsService.createWithinQuota(
         {
           ownerId: user.id,
-          title: dto?.title || body?.title || file.originalname,
+          title: dto?.title || file.originalname,
           filePath: targetPath,
           fileHash,
           fileSize: file.size,
@@ -357,15 +356,23 @@ export class DocumentsController {
 
     this.assertOwnerOrAdmin(document, req.user);
 
-    // Propagate the revocation to the verifier/chain before marking the record
-    // revoked in the database, so a failed chain write never leaves the two
+    // Return 409 if document is already revoked
+    if (document.status === DocumentStatus.REVOKED) {
+      throw new ConflictException('Document has already been revoked');
+    }
+
+    // Only documents with a confirmed anchor have anything to revoke on chain.
+    // The chain write comes first so a failure never leaves the two
     // disagreeing about the document's status.
     if (this.stellarService) {
-      await this.stellarService.revokeHash(
-        document.fileHash,
-        'Access revoked by document owner',
-        req.user?.id,
-      );
+      const records = await this.verificationService.findByDocument(id);
+      if (records.some((r) => r.status === VerificationStatus.CONFIRMED)) {
+        await this.stellarService.revokeHash(
+          document.fileHash,
+          'Access revoked by document owner',
+          req.user?.id,
+        );
+      }
     }
 
     const updated = await this.documentsService.revokeAccess(id);

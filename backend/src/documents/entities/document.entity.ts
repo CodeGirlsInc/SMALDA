@@ -12,14 +12,17 @@ import { User } from '../../users/entities/user.entity';
 export enum DocumentStatus {
   PENDING = 'pending',
   ANALYZING = 'analyzing',
+  /** Low risk and ready to anchor; only a confirmed anchor makes it VERIFIED. */
+  ANALYZED = 'analyzed',
   VERIFIED = 'verified',
   FLAGGED = 'flagged',
+  REVOKED = 'revoked',
   REJECTED = 'rejected',
   FAILED_ANALYSIS = 'failed_analysis',
 }
 
 @Entity('documents')
-@Index('IDX_DOCUMENT_FILE_HASH', ['fileHash'], { unique: true })
+@Index('IDX_DOCUMENT_FILE_HASH', ['ownerId', 'fileHash'], { unique: true })
 @Index('IDX_DOCUMENT_COORDINATES', ['latitude', 'longitude'])
 export class Document {
   @PrimaryGeneratedColumn('uuid')
