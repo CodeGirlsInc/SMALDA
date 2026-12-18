@@ -16,7 +16,6 @@
   ForbiddenException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { AuthGuard } from '@nestjs/passport';
 import { Request, Response } from 'express';
 import { Profile as GoogleProfile } from 'passport-google-oauth20';
 import { Profile as GithubProfile } from 'passport-github2';
@@ -38,6 +37,7 @@ import {
   isAllowedFrontendOrigin,
 } from '../common/cors.config';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { OAuthProviderGuard } from './guards/oauth-provider.guard';
 import {
   ACCESS_COOKIE_NAME,
   AuthTokens,
@@ -246,13 +246,13 @@ export class AuthController {
   }
 
   @Get('google')
-  @UseGuards(AuthGuard('google'))
+  @UseGuards(OAuthProviderGuard('google'))
   googleAuth() {
     return;
   }
 
   @Get('google/callback')
-  @UseGuards(AuthGuard('google'))
+  @UseGuards(OAuthProviderGuard('google'))
   async googleAuthRedirect(
     @Req() req: Request & { user?: GoogleProfile },
     @Res() res: Response,
@@ -281,13 +281,13 @@ export class AuthController {
   }
 
   @Get('github')
-  @UseGuards(AuthGuard('github'))
+  @UseGuards(OAuthProviderGuard('github'))
   githubAuth() {
     return;
   }
 
   @Get('github/callback')
-  @UseGuards(AuthGuard('github'))
+  @UseGuards(OAuthProviderGuard('github'))
   async githubAuthRedirect(
     @Req() req: Request & { user?: GithubProfile },
     @Res() res: Response,
