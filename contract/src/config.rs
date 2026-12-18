@@ -3,6 +3,10 @@ use std::env;
 use thiserror::Error;
 use url::Url;
 
+use stellar_base::transaction::MIN_BASE_FEE;
+
+use crate::module::network::{network_from_env, validate_horizon_url};
+
 /// Deployment environment. Controls log output format: JSON in production,
 /// human-readable in development. Unrecognized values default to development.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,14 +29,30 @@ pub struct AppConfig {
     pub port: u16,
     pub stellar_horizon_url: String,
     pub stellar_secret_key: Option<String>,
+    pub stellar_anchor_account: Option<String>,
+    pub read_only: bool,
     pub redis_url: String,
     pub rate_limit_per_second: u32,
     pub rate_limit_burst: u32,
+    pub submit_rate_limit_per_second: u32,
+    pub submit_rate_limit_burst: u32,
     pub stellar_max_retries: u32,
+    /// Per-operation fee in stroops attached to submitted transactions.
+    ///
+    /// The network base fee is not a constant, so a transaction pinned at the
+    /// historical minimum is rejected with insufficient fee during a spike and
+    /// anchoring fails outright. Raise this to boost submissions without a redeploy.
+    pub stellar_base_fee: u32,
     pub log_level: String,
     pub environment: Environment,
     pub webhook_urls: Vec<String>,
     pub webhook_secret: Option<String>,
+    /// Bearer token required to read `/metrics` (#1380). When unset the
+    /// endpoint is left open for local development, but production refuses to
+    /// start without it.
+    pub metrics_token: Option<String>,
+    /// Bearer token required on the write routes (`VERIFIER_API_TOKEN`).
+    pub write_api_token: Option<String>,
     pub cache_verification_ttl: u64,
     pub shutdown_timeout_secs: u64,
 }
@@ -46,7 +66,10 @@ pub enum ConfigError {
 impl AppConfig {
     pub fn from_env() -> Result<Self, ConfigError> {
         let mut errors = Vec::new();
-        let node_env = env::var("NODE_ENV").unwrap_or_else(|_| "development".to_string());
+        // APP_ENV (set by the container) decides; NODE_ENV is only a fallback (issue #1445).
+        let node_env = env::var("APP_ENV")
+            .or_else(|_| env::var("NODE_ENV"))
+            .unwrap_or_else(|_| "development".to_string());
         let is_production = node_env == "production";
 
         // List of placeholder values that are not allowed in production
@@ -116,16 +139,18 @@ impl AppConfig {
             &placeholders,
         );
 
+        let read_only = env::var("READ_ONLY")
+            .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+            .unwrap_or(false);
+
         let stellar_secret_key = match env::var("STELLAR_SECRET_KEY") {
             Ok(key) => {
-                // Validate the secret key format (should be 56 chars starting with 'S')
                 if key.len() != 56 || !key.starts_with('S') {
                     errors.push(
                         "STELLAR_SECRET_KEY must be a 56-character string starting with 'S'"
                             .to_string(),
                     );
                 }
-                // Check for placeholder values in production
                 if is_production && placeholders.contains(&key.as_str()) {
                     errors.push(format!(
                         "STELLAR_SECRET_KEY contains a placeholder value '{}' - please set a real production value",
@@ -135,11 +160,14 @@ impl AppConfig {
                 Some(key)
             }
             Err(_) => {
-                errors.push(
-                    "STELLAR_SECRET_KEY is required but not set. Please set the environment variable."
-                        .to_string(),
-                );
-                None
+                if read_only {
+                    None
+                } else {
+                    errors.push(
+                        "STELLAR_SECRET_KEY is required but not set. Set STELLAR_SECRET_KEY or enable READ_ONLY=true with STELLAR_ANCHOR_ACCOUNT configured.".to_string(),
+                    );
+                    None
+                }
             }
         };
         let webhook_secret = env::var("WEBHOOK_SECRET").ok().and_then(|key| {
@@ -153,6 +181,31 @@ impl AppConfig {
                 Some(key)
             }
         });
+
+        // Bearer token guarding /metrics (#1380). Optional outside production;
+        // required in production so request-pattern data is never public.
+        let metrics_token = env::var("METRICS_TOKEN")
+            .ok()
+            .map(|token| token.trim().to_string())
+            .filter(|token| !token.is_empty());
+        if is_production && metrics_token.is_none() {
+            errors.push(
+                "METRICS_TOKEN must be set in production so /metrics is not publicly readable"
+                    .to_string(),
+            );
+        }
+
+        // Service credential for the write routes (/submit, /revoke, /transfer).
+        let write_api_token = env::var("VERIFIER_API_TOKEN")
+            .ok()
+            .map(|token| token.trim().to_string())
+            .filter(|token| !token.is_empty());
+        if is_production && write_api_token.is_none() {
+            errors.push(
+                "VERIFIER_API_TOKEN must be set in production so write routes are authenticated"
+                    .to_string(),
+            );
+        }
 
         // Numeric values with defaults
         let rate_limit_per_second_raw = get_env_or_default(
@@ -169,9 +222,30 @@ impl AppConfig {
             &mut errors,
             &placeholders,
         );
+        let submit_rate_limit_per_second_raw = get_env_or_default(
+            "SUBMIT_RATE_LIMIT_PER_SECOND",
+            "1",
+            is_production,
+            &mut errors,
+            &placeholders,
+        );
+        let submit_rate_limit_burst_raw = get_env_or_default(
+            "SUBMIT_RATE_LIMIT_BURST",
+            "2",
+            is_production,
+            &mut errors,
+            &placeholders,
+        );
         let stellar_max_retries_raw = get_env_or_default(
             "STELLAR_MAX_RETRIES",
             "3",
+            is_production,
+            &mut errors,
+            &placeholders,
+        );
+        let stellar_base_fee_raw = get_env_or_default(
+            "STELLAR_BASE_FEE",
+            &MIN_BASE_FEE.to_string(),
             is_production,
             &mut errors,
             &placeholders,
@@ -190,6 +264,15 @@ impl AppConfig {
             &mut errors,
             &placeholders,
         );
+
+        let stellar_anchor_account = env::var("STELLAR_ANCHOR_ACCOUNT").ok().and_then(|v| {
+            let t = v.trim().to_string();
+            if t.is_empty() { None } else { Some(t) }
+        });
+        if read_only && stellar_anchor_account.is_none() {
+            errors.push("READ_ONLY=true requires STELLAR_ANCHOR_ACCOUNT to be set".to_string());
+        }
+
 
         // Parse and validate port
         let port: u16 = match port_raw.parse() {
@@ -210,6 +293,10 @@ impl AppConfig {
                 "STELLAR_HORIZON_URL must be a valid URL, got '{}'",
                 stellar_horizon_url
             ));
+        } else if let Err(error) = network_from_env()
+            .and_then(|network| validate_horizon_url(&network, &stellar_horizon_url))
+        {
+            errors.push(error);
         }
 
         // Parse numeric values
@@ -229,13 +316,47 @@ impl AppConfig {
         };
 
         let rate_limit_burst: u32 = match rate_limit_burst_raw.parse() {
-            Ok(v) => v,
+            Ok(v) if v > 0 => v,
+            Ok(_) => {
+                errors.push("RATE_LIMIT_BURST must be greater than 0".to_string());
+                rate_limit_per_second
+            }
             Err(_) => {
                 errors.push(format!(
                     "RATE_LIMIT_BURST must be a valid u32, got '{}'",
                     rate_limit_burst_raw
                 ));
                 rate_limit_per_second
+            }
+        };
+
+        let submit_rate_limit_per_second: u32 = match submit_rate_limit_per_second_raw.parse() {
+            Ok(v) if v > 0 => v,
+            Ok(_) => {
+                errors.push("SUBMIT_RATE_LIMIT_PER_SECOND must be greater than 0".to_string());
+                1
+            }
+            Err(_) => {
+                errors.push(format!(
+                    "SUBMIT_RATE_LIMIT_PER_SECOND must be a valid u32, got '{}'",
+                    submit_rate_limit_per_second_raw
+                ));
+                1
+            }
+        };
+
+        let submit_rate_limit_burst: u32 = match submit_rate_limit_burst_raw.parse() {
+            Ok(v) if v > 0 => v,
+            Ok(_) => {
+                errors.push("SUBMIT_RATE_LIMIT_BURST must be greater than 0".to_string());
+                2
+            }
+            Err(_) => {
+                errors.push(format!(
+                    "SUBMIT_RATE_LIMIT_BURST must be a valid u32, got '{}'",
+                    submit_rate_limit_burst_raw
+                ));
+                2
             }
         };
 
@@ -247,6 +368,24 @@ impl AppConfig {
                     stellar_max_retries_raw
                 ));
                 3
+            }
+        };
+
+        let stellar_base_fee: u32 = match stellar_base_fee_raw.parse() {
+            // Zero is rejected at config time rather than being clamped later:
+            // every Stellar network refuses a zero fee, so a typo here should
+            // fail at startup, not on the first submission during an incident.
+            Ok(0) => {
+                errors.push("STELLAR_BASE_FEE must be greater than 0".to_string());
+                MIN_BASE_FEE
+            }
+            Ok(v) => v,
+            Err(_) => {
+                errors.push(format!(
+                    "STELLAR_BASE_FEE must be a valid u32, got '{}'",
+                    stellar_base_fee_raw
+                ));
+                MIN_BASE_FEE
             }
         };
 
@@ -292,14 +431,21 @@ impl AppConfig {
             port,
             stellar_horizon_url,
             stellar_secret_key,
+            stellar_anchor_account,
+            read_only,
             redis_url,
             rate_limit_per_second,
             rate_limit_burst,
+            submit_rate_limit_per_second,
+            submit_rate_limit_burst,
             stellar_max_retries,
+            stellar_base_fee,
             log_level,
             environment,
             webhook_urls,
             webhook_secret,
+            metrics_token,
+            write_api_token,
             cache_verification_ttl,
             shutdown_timeout_secs,
         })
@@ -317,15 +463,21 @@ mod tests {
         let keys = [
             "PORT",
             "STELLAR_HORIZON_URL",
+            "STELLAR_NETWORK",
             "STELLAR_SECRET_KEY",
             "REDIS_URL",
             "RATE_LIMIT_PER_SECOND",
             "RATE_LIMIT_BURST",
+            "SUBMIT_RATE_LIMIT_PER_SECOND",
+            "SUBMIT_RATE_LIMIT_BURST",
             "STELLAR_MAX_RETRIES",
+            "STELLAR_BASE_FEE",
             "LOG_LEVEL",
             "APP_ENV",
             "WEBHOOK_URLS",
             "WEBHOOK_SECRET",
+            "METRICS_TOKEN",
+            "VERIFIER_API_TOKEN",
             "CACHE_VERIFICATION_TTL",
             "SHUTDOWN_TIMEOUT_SECS",
         ];
@@ -351,6 +503,8 @@ mod tests {
         );
         assert_eq!(cfg.redis_url, "redis://127.0.0.1:6379");
         assert_eq!(cfg.rate_limit_per_second, 10);
+        assert_eq!(cfg.submit_rate_limit_per_second, 1);
+        assert_eq!(cfg.submit_rate_limit_burst, 2);
         assert_eq!(cfg.cache_verification_ttl, 3600);
         assert_eq!(cfg.shutdown_timeout_secs, 30);
     }
@@ -362,6 +516,7 @@ mod tests {
         env::set_var("PORT", "0");
         env::set_var("STELLAR_HORIZON_URL", "not-a-url");
         env::set_var("RATE_LIMIT_PER_SECOND", "0");
+        env::set_var("SUBMIT_RATE_LIMIT_BURST", "0");
 
         let err = AppConfig::from_env().expect_err("config should fail");
         let msg = err.to_string();
@@ -369,6 +524,22 @@ mod tests {
         assert!(msg.contains("PORT must be between 1 and 65535"));
         assert!(msg.contains("STELLAR_HORIZON_URL must be a valid URL"));
         assert!(msg.contains("RATE_LIMIT_PER_SECOND must be greater than 0"));
+        assert!(msg.contains("SUBMIT_RATE_LIMIT_BURST must be greater than 0"));
+    }
+
+    #[test]
+    fn from_env_rejects_network_horizon_mismatch() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        clear_env();
+        env::set_var("STELLAR_NETWORK", "mainnet");
+        env::set_var("STELLAR_HORIZON_URL", "https://horizon-testnet.stellar.org");
+        env::set_var(
+            "STELLAR_SECRET_KEY",
+            "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        );
+
+        let error = AppConfig::from_env().expect_err("mismatched network should fail startup");
+        assert!(error.to_string().contains("does not match"));
     }
 
     #[test]
