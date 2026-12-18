@@ -25,7 +25,7 @@ import { DisputeModule } from './dispute/dispute.module';
 import { ExternalValidationModule } from './external-validation/external-validation.module';
 import { HealthModule } from './health/health.module';
 import { ConfigValidationSchema } from './config/config.validation';
-import { typeOrmConnection } from './config/env-extras.util';
+import { throttlerOptions, typeOrmConnection } from './config/env-extras.util';
 
 import { MetricsModule } from './metrics/metrics.module';
 import { QueueObservabilityModule } from './queue/queue-observability.module';
@@ -50,10 +50,13 @@ import { NotificationsModule } from './notifications/notifications.module';
       inject: [ConfigService],
     }),
     ThrottlerModule.forRootAsync({
-      useFactory: (configService: ConfigService) => ({
-        ttl: configService.get<number>('THROTTLE_TTL', 60000),
-        limit: configService.get<number>('THROTTLE_LIMIT', 100),
-      }),
+      // THROTTLE_TTL is in seconds; throttlerOptions() converts it to the
+      // milliseconds @nestjs/throttler v6 expects.
+      useFactory: (configService: ConfigService) =>
+        throttlerOptions(
+          configService.get<number>('THROTTLE_TTL'),
+          configService.get<number>('THROTTLE_LIMIT'),
+        ),
       inject: [ConfigService],
     }),
     WinstonModule.forRoot(buildWinstonOptions),

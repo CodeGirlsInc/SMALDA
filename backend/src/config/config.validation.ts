@@ -1,5 +1,10 @@
 import * as Joi from 'joi';
 
+import {
+  THROTTLE_DEFAULT_LIMIT,
+  THROTTLE_DEFAULT_TTL_SECONDS,
+} from './env-extras.util';
+
 const originList = Joi.string()
   .pattern(/^https?:\/\/[^,\s]+(?:\s*,\s*https?:\/\/[^,\s]+)*$/)
   .required();
@@ -169,8 +174,10 @@ export const ConfigValidationSchema = Joi.object({
   SMTP_FROM: Joi.string().default(Joi.ref('MAIL_FROM')),
 
   // ── Rate Limiting ─────────────────────────────────────────────────────────
-  THROTTLE_TTL: Joi.number().positive().default(60),
-  THROTTLE_LIMIT: Joi.number().positive().default(10),
+  // THROTTLE_TTL is the window length in SECONDS (converted to milliseconds
+  // for @nestjs/throttler). THROTTLE_LIMIT is the max requests per window.
+  THROTTLE_TTL: Joi.number().positive().default(THROTTLE_DEFAULT_TTL_SECONDS),
+  THROTTLE_LIMIT: Joi.number().positive().default(THROTTLE_DEFAULT_LIMIT),
 
   // ── File Upload ────────────────────────────────────────────────────────────
   UPLOAD_DIR: Joi.string().default('./uploads'),

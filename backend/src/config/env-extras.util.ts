@@ -11,10 +11,29 @@ export function typeOrmConnection(get: (key: string) => string | undefined) {
   };
 }
 
-/** #1567: @nestjs/throttler v6 shape; ttl is in milliseconds (values under 1000 are treated as seconds). */
-export function throttlerOptions(ttl?: string | number, limit?: string | number) {
-  const raw = Number(ttl ?? 60000);
-  return { throttlers: [{ name: 'default', ttl: raw < 1000 ? raw * 1000 : raw, limit: Number(limit ?? 10) }] };
+/** Defaults shared with config.validation.ts so both sides agree on them. */
+export const THROTTLE_DEFAULT_TTL_SECONDS = 60;
+export const THROTTLE_DEFAULT_LIMIT = 10;
+
+/**
+ * #1726: @nestjs/throttler v6 shape. `ttlSeconds` is the THROTTLE_TTL env value
+ * in seconds; the throttler itself wants milliseconds, so it is converted here
+ * exactly once and never guessed from the magnitude of the number.
+ */
+export function throttlerOptions(
+  ttlSeconds?: string | number,
+  limit?: string | number,
+) {
+  const seconds = Number(ttlSeconds ?? THROTTLE_DEFAULT_TTL_SECONDS);
+  return {
+    throttlers: [
+      {
+        name: 'default',
+        ttl: seconds * 1000,
+        limit: Number(limit ?? THROTTLE_DEFAULT_LIMIT),
+      },
+    ],
+  };
 }
 
 /** #1568: accept winston levels and map the Nest-only 'log' to 'info'. */
