@@ -16,9 +16,11 @@ import { getAccessToken } from "@/lib/session";
 type DocumentStatus =
   | "pending"
   | "analyzing"
+  | "analyzed"
   | "verified"
   | "flagged"
-  | "rejected";
+  | "rejected"
+  | "revoked";
 
 interface AdminDocument {
   id: string;
@@ -60,7 +62,10 @@ function statusBadge(status: DocumentStatus): string {
     case "flagged":
       return `${base} bg-red-100 text-red-800`;
     case "rejected":
+    case "revoked":
       return `${base} bg-gray-200 text-gray-700`;
+    case "analyzed":
+      return `${base} bg-teal-100 text-teal-800`;
     case "analyzing":
       return `${base} bg-blue-100 text-blue-800`;
     default:
@@ -292,9 +297,11 @@ export default function AdminDocumentsPage() {
               <option value="">{t("filters.allStatuses")}</option>
               <option value="pending">{t("status.pending")}</option>
               <option value="analyzing">{t("status.analyzing")}</option>
+              <option value="analyzed">{t("status.analyzed")}</option>
               <option value="verified">{t("status.verified")}</option>
               <option value="flagged">{t("status.flagged")}</option>
               <option value="rejected">{t("status.rejected")}</option>
+              <option value="revoked">{t("status.revoked")}</option>
             </select>
           </div>
 

@@ -35,6 +35,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { User, UserRole } from '../users/entities/user.entity';
 import { QueueService } from '../queue/queue.service';
 import { VerificationService } from '../verification/verification.service';
+import { VerificationStatus } from '../verification/entities/verification-record.entity';
 import { VerificationCacheService } from '../verification/verification-cache.service';
 import { AccessLogsService } from '../access-logs/access-logs.service';
 import { MetricsService } from '../metrics/metrics.service';
@@ -362,18 +363,18 @@ export class DocumentsController {
       throw new ConflictException('Document has already been revoked');
     }
 
-    // Only propagate revocation to Stellar if the document has a CONFIRMED anchor
-    if (document.status === DocumentStatus.VERIFIED && this.stellarService) {
-      await this.stellarService.revokeHash(
-        document.fileHash,
-        'Access revoked by document owner',
-        req.user?.id,
-      );
-    } else if (document.status !== DocumentStatus.VERIFIED && this.stellarService) {
-      // For non-verified documents, still call revokeHash but log a warning
-      this.logger.warn(
-        `Attempted to revoke Stellar hash for document ${document.id} which is not verified (status: ${document.status})`,
-      );
+    // Only documents with a confirmed anchor have anything to revoke on chain.
+    // The chain write comes first so a failure never leaves the two
+    // disagreeing about the document's status.
+    if (this.stellarService) {
+      const records = await this.verificationService.findByDocument(id);
+      if (records.some((r) => r.status === VerificationStatus.CONFIRMED)) {
+        await this.stellarService.revokeHash(
+          document.fileHash,
+          'Access revoked by document owner',
+          req.user?.id,
+        );
+      }
     }
 
     const updated = await this.documentsService.revokeAccess(id);

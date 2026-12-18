@@ -7,7 +7,6 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { Worker } from 'bullmq';
-import { existsSync, readFileSync } from 'node:fs';
 
 import { DocumentsService } from '../documents/documents.service';
 import { DocumentsGateway } from '../documents/documents.gateway';
@@ -27,7 +26,14 @@ import {
   runWithCorrelationId,
 } from '../common/correlation/correlation-id.storage';
 
-const WORKER_ENABLED = process.env.QUEUE_WORKER_ENABLED !== 'false';
+/** Statuses analysis may update; a revoked or verified document keeps its own. */
+const ANALYZABLE_STATUSES: DocumentStatus[] = [
+  DocumentStatus.PENDING,
+  DocumentStatus.ANALYZING,
+  DocumentStatus.ANALYZED,
+  DocumentStatus.FLAGGED,
+  DocumentStatus.FAILED_ANALYSIS,
+];
 
 @Injectable()
 export class DocumentProcessor implements OnModuleDestroy {
@@ -46,7 +52,8 @@ export class DocumentProcessor implements OnModuleDestroy {
     private readonly metricsService: MetricsService,
     @Optional() private readonly notificationsService?: NotificationsService,
   ) {
-    if (!WORKER_ENABLED) {
+    // Read here, not at import time, so values from .env are already loaded.
+    if (process.env.QUEUE_WORKER_ENABLED === 'false') {
       this.logger.log('Document worker disabled via QUEUE_WORKER_ENABLED env var');
       this.worker = undefined;
       return;
@@ -77,7 +84,6 @@ export class DocumentProcessor implements OnModuleDestroy {
     );
 
     this.worker.on('failed', (job, err) => {
-      if (!this.worker) return;
       const data = (job?.data as DocumentJobData) ?? { documentId: 'unknown' };
       const requestId = data.requestId || 'unknown';
       this.logger.error(
@@ -133,14 +139,9 @@ export class DocumentProcessor implements OnModuleDestroy {
     }
 
     // Only process documents that are in analyzable states
-    const analyzableStatuses = [
-      DocumentStatus.PENDING,
-      DocumentStatus.ANALYZING,
-      DocumentStatus.FLAGGED,
-    ];
-    if (!analyzableStatuses.includes(document.status)) {
+    if (!ANALYZABLE_STATUSES.includes(document.status)) {
       this.logger.warn(
-        `Document ${documentId} status "${document.status}" cannot be re-analyzed. Allowed statuses: ${analyzableStatuses.join(', ')}`,
+        `Document ${documentId} status "${document.status}" cannot be re-analyzed. Allowed statuses: ${ANALYZABLE_STATUSES.join(', ')}`,
       );
       return;
     }
@@ -165,8 +166,17 @@ export class DocumentProcessor implements OnModuleDestroy {
     if (result.score >= getRiskThresholds().medium) {
       newStatus = DocumentStatus.FLAGGED;
     } else {
-      // Only mark as ANALYZED/LOW_RISK - VERIFIED requires Stellar anchoring
+      // VERIFIED requires a confirmed Stellar anchor (see handleAnchor).
       newStatus = DocumentStatus.ANALYZED;
+    }
+
+    // The document may have been revoked while the analysis was running.
+    const current = await this.documentsService.findById(documentId);
+    if (!current || !ANALYZABLE_STATUSES.includes(current.status)) {
+      this.logger.warn(
+        `Document ${documentId} changed state during analysis; leaving its status as is`,
+      );
+      return;
     }
 
     await this.documentsService.updateStatus(documentId, newStatus);

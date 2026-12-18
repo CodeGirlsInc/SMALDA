@@ -12,6 +12,8 @@ import { User } from '../../users/entities/user.entity';
 export enum DocumentStatus {
   PENDING = 'pending',
   ANALYZING = 'analyzing',
+  /** Low risk and ready to anchor; only a confirmed anchor makes it VERIFIED. */
+  ANALYZED = 'analyzed',
   VERIFIED = 'verified',
   FLAGGED = 'flagged',
   REVOKED = 'revoked',

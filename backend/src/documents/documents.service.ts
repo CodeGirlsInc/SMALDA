@@ -118,7 +118,7 @@ export class DocumentsService {
 
   async revokeAccess(id: string): Promise<Document | null> {
     await this.documentRepository.update(id, {
-      status: DocumentStatus.REJECTED,
+      status: DocumentStatus.REVOKED,
       archived: true,
     });
     return this.findById(id);
