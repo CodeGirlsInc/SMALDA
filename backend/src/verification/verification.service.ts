@@ -1,4 +1,4 @@
-﻿import { ConflictException, Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
@@ -34,7 +34,20 @@ export class VerificationService {
       }
     }
 
-    const record = await this.verificationRepository.save(payload);
+    let record: VerificationRecord;
+    try {
+      record = await this.verificationRepository.save(
+        this.verificationRepository.create(payload),
+      );
+    } catch (error) {
+      // Lost a race on UQ_VERIFICATION_CONFIRMED_DOCUMENT.
+      if ((error as { code?: string })?.code === '23505') {
+        throw new ConflictException(
+          'Document already has an active verification record',
+        );
+      }
+      throw error;
+    }
     this.verificationCache.invalidateByDocument(record.documentId);
     this.documentsGateway.notifyVerificationStatusChanged(
       record.documentId,

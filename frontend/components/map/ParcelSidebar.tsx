@@ -28,6 +28,8 @@ const STATUS_STYLES: Record<DocumentStatus, string> = {
   flagged: "bg-red-100 text-red-800",
   rejected: "bg-gray-100 text-gray-700",
   analyzing: "bg-blue-100 text-blue-800",
+  analyzed: "bg-teal-100 text-teal-800",
+  revoked: "bg-gray-200 text-gray-700",
   failed_analysis: "bg-red-100 text-red-800",
 };
 

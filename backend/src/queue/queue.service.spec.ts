@@ -38,10 +38,11 @@ describe('QueueService', () => {
     it('should add an analyze job to the queue', async () => {
       const documentId = 'doc-1';
       await service.enqueueAnalyze(documentId);
-      expect(queue.add).toHaveBeenCalledWith('analyze', {
-        documentId,
-        requestId: undefined,
-      });
+      expect(queue.add).toHaveBeenCalledWith(
+        'analyze',
+        { documentId, requestId: undefined },
+        { deduplication: { id: 'analyze-doc-1' } },
+      );
     });
   });
 
@@ -49,10 +50,11 @@ describe('QueueService', () => {
     it('should add an anchor job to the queue', async () => {
       const documentId = 'doc-1';
       await service.enqueueAnchor(documentId);
-      expect(queue.add).toHaveBeenCalledWith('anchor', {
-        documentId,
-        requestId: undefined,
-      });
+      expect(queue.add).toHaveBeenCalledWith(
+        'anchor',
+        { documentId, requestId: undefined },
+        { deduplication: { id: 'anchor-doc-1' } },
+      );
     });
   });
 });

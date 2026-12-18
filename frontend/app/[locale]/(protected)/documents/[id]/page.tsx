@@ -72,9 +72,11 @@ function truncateHash(hash: string, chars = 12): string {
 const STATUS_BADGE: Record<DocumentStatus, string> = {
   pending: "bg-yellow-100 text-yellow-800",
   analyzing: "bg-blue-100 text-blue-800",
+  analyzed: "bg-teal-100 text-teal-800",
   verified: "bg-green-100 text-green-800",
   flagged: "bg-orange-100 text-orange-800",
   rejected: "bg-red-100 text-red-800",
+  revoked: "bg-gray-200 text-gray-700",
   failed_analysis: "bg-red-100 text-red-800",
 };
 
@@ -169,17 +171,20 @@ function FlagCard({ flag }: { flag: RiskFlag }) {
   );
 }
 
-const STATUS_ORDER: DocumentStatus[] = ["pending", "analyzing", "verified"];
+const STATUS_ORDER: DocumentStatus[] = ["pending", "analyzing", "analyzed", "verified"];
 
 /** Vertical status timeline. */
 function StatusTimeline({ status }: { status: DocumentStatus }) {
   const t = useTranslations("documentDetail");
   const tStatus = useTranslations("documents.status");
   const steps = STATUS_ORDER;
+  // These replace the last step of the timeline instead of "verified".
+  const isFinalOverride =
+    status === "flagged" || status === "rejected" || status === "revoked";
   const currentIdx =
     status === "failed_analysis"
       ? steps.indexOf("analyzing")
-      : steps.indexOf(status === "flagged" || status === "rejected" ? "verified" : status);
+      : steps.indexOf(isFinalOverride ? "verified" : status);
 
   return (
     <ol className="relative ml-3 border-l border-gray-200" aria-label={t("timelineLabel")}>
@@ -188,16 +193,12 @@ function StatusTimeline({ status }: { status: DocumentStatus }) {
         const active =
           i === currentIdx ||
           (status === "failed_analysis" && step === "analyzing") ||
-          ((status === "flagged" || status === "rejected") && step === "verified");
+          (isFinalOverride && step === "verified");
         const label =
           status === "failed_analysis" && step === "analyzing"
             ? "failed_analysis"
-            : step === "verified"
-              ? status === "flagged"
-                ? "flagged"
-                : status === "rejected"
-                  ? "rejected"
-                  : "verified"
+            : step === "verified" && isFinalOverride
+              ? status
               : step;
 
         return (
@@ -427,7 +428,7 @@ export default function DocumentDetailPage() {
     );
   }
 
-  const canVerify = doc.status === "pending" || doc.status === "flagged";
+  const canVerify = doc.status === "analyzed" || doc.status === "flagged";
 
   return (
     <main className="mx-auto max-w-4xl space-y-6 px-4 py-8 sm:px-6">

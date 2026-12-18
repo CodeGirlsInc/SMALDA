@@ -66,7 +66,7 @@ async function bootstrap() {
     .setDescription(
       'Comprehensive Land Record Management API covering Documents, Risk Assessment, Verification, Disputes, External Validation, Access Logs, and Stellar Anchoring',
     )
-    .setVersion('1.0')
+    .setVersion(apiContracts.api.version)
     .addBearerAuth(
       {
         type: 'http',
@@ -105,8 +105,8 @@ async function bootstrap() {
   const port = configService.get<number>('APP_PORT') || 3001;
   await app.listen(port);
 
-  console.log(`Application is running on: http://localhost:${port}`);
-  console.log(
+  logger.log(`Application is running on: http://localhost:${port}`);
+  logger.log(
     `Swagger documentation available at: http://localhost:${port}/api/docs`,
   );
 }

@@ -60,7 +60,10 @@ function statusBadge(status: DocumentStatus): string {
     case "flagged":
       return `${base} bg-red-100 text-red-800`;
     case "rejected":
+    case "revoked":
       return `${base} bg-gray-200 text-gray-700`;
+    case "analyzed":
+      return `${base} bg-teal-100 text-teal-800`;
     case "analyzing":
       return `${base} bg-blue-100 text-blue-800`;
     case "failed_analysis":

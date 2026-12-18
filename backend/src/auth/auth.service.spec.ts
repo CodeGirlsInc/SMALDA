@@ -9,6 +9,7 @@ import { RefreshSession } from './entities/refresh-session.entity';
 import { TwoFactorService } from './two-factor.service';
 import { TokenRevocationService } from './token-revocation.service';
 import { ActivityTrackerService } from '../activity-tracker/activity-tracker.service';
+import { MailService } from '../mail/mail.service';
 
 const mockUser = {
   id: 'user-1',
@@ -38,7 +39,14 @@ const mockRevocationService = {
   revoke: jest.fn(async (jti: string) => {
     revokedJtis.add(jti);
   }),
+  revokeUser: jest.fn(),
+  isUserRevoked: jest.fn().mockResolvedValue(false),
   isRevoked: jest.fn(async (jti?: string) => !!jti && revokedJtis.has(jti)),
+};
+
+const mockMailService = {
+  sendVerificationEmail: jest.fn().mockResolvedValue(undefined),
+  sendPasswordReset: jest.fn().mockResolvedValue(undefined),
 };
 
 const mockSessionsRepository = {
@@ -67,6 +75,7 @@ describe('AuthService', () => {
         { provide: TwoFactorService, useValue: { challenge: jest.fn() } },
         { provide: TokenRevocationService, useValue: mockRevocationService },
         { provide: ActivityTrackerService, useValue: { record: jest.fn() } },
+        { provide: MailService, useValue: mockMailService },
         {
           provide: ConfigService,
           useValue: {
@@ -218,6 +227,56 @@ describe('AuthService', () => {
       await expect(service.isTokenBlacklisted('nonexistent-jti')).resolves.toBe(
         false,
       );
+    });
+  });
+
+  describe('resetPassword()', () => {
+    const payload = () => ({
+      sub: 'user-1',
+      typ: 'password_reset',
+      jti: 'reset-1',
+      exp: Math.floor(Date.now() / 1000) + 600,
+    });
+
+    it('rejects the old base64(email) tokens', async () => {
+      mockJwtService.verifyAsync.mockRejectedValueOnce(new Error('malformed'));
+      await expect(
+        service.resetPassword(
+          Buffer.from('test@example.com').toString('base64'),
+          'NewPassword1!',
+        ),
+      ).rejects.toThrow('Invalid or expired token');
+      expect(mockUsersService.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects a token issued for another purpose', async () => {
+      mockJwtService.verifyAsync.mockResolvedValueOnce({
+        ...payload(),
+        typ: 'access',
+      });
+      await expect(
+        service.resetPassword('token', 'NewPassword1!'),
+      ).rejects.toThrow('Invalid or expired token');
+    });
+
+    it('revokes sessions and access tokens, and works only once', async () => {
+      mockJwtService.verifyAsync
+        .mockResolvedValueOnce(payload())
+        .mockResolvedValueOnce(payload());
+
+      await service.resetPassword('token', 'NewPassword1!');
+      expect(mockSessionsRepository.update).toHaveBeenCalledWith(
+        { userId: 'user-1' },
+        { revokedAt: expect.any(Date) },
+      );
+      expect(mockRevocationService.revokeUser).toHaveBeenCalledWith(
+        'user-1',
+        3600,
+      );
+
+      await expect(
+        service.resetPassword('token', 'Another1!'),
+      ).rejects.toThrow('Invalid or expired token');
     });
   });
 

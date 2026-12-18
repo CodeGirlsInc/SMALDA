@@ -48,6 +48,8 @@ const PIN_COLOURS: Record<DocumentStatus, string> = {
   pending: "#9ca3af",
   rejected: "#ef4444",
   analyzing: "#3b82f6",
+  analyzed: "#14b8a6",
+  revoked: "#6b7280",
   failed_analysis: "#ef4444",
 };
 
@@ -57,6 +59,8 @@ const LABEL_CLASSES: Record<DocumentStatus, string> = {
   pending: "bg-gray-100 text-gray-600 border-gray-300",
   rejected: "bg-red-100 text-red-800 border-red-300",
   analyzing: "bg-blue-100 text-blue-800 border-blue-300",
+  analyzed: "bg-teal-100 text-teal-800 border-teal-300",
+  revoked: "bg-gray-200 text-gray-700 border-gray-300",
   failed_analysis: "bg-red-100 text-red-800 border-red-300",
 };
 
@@ -536,7 +540,7 @@ export default function MapPageContent() {
                         <span
                           title={
                             DOCUMENT_STATUS_HINTS[doc.status]
-                              ? tStatus(DOCUMENT_STATUS_HINTS[doc.status])
+                              ? tStatus(DOCUMENT_STATUS_HINTS[doc.status] as string)
                               : undefined
                           }
                           className={`mt-1 inline-block rounded-full border px-2 py-0.5 text-xs font-medium ${LABEL_CLASSES[doc.status]}`}

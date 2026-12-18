@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import { useTranslations } from "next-intl";
 import { SearchX } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
 import { request, requestBlobWithFilename } from "@/lib/api-client";
@@ -85,6 +86,8 @@ function StatusBadge({ status }: { status: DocumentStatus }) {
     analyzing: "bg-blue-100 text-blue-800",
     flagged: "bg-orange-100 text-orange-800",
     rejected: "bg-red-100 text-red-800",
+    analyzed: "bg-teal-100 text-teal-800",
+    revoked: "bg-gray-200 text-gray-700",
     failed_analysis: "bg-red-100 text-red-800",
   };
   return (

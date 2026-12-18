@@ -242,9 +242,11 @@
     "status": {
       "pending": "En attente",
       "analyzing": "Analyse en cours",
+      "analyzed": "Analysé",
       "verified": "Vérifié",
       "flagged": "Signalé",
       "rejected": "Rejeté",
+      "revoked": "Révoqué",
       "failed_analysis": "Échec de l’analyse",
       "failed_analysis_hint": "Les tentatives automatiques d’analyse sont épuisées. Veuillez réessayer le document."
     },
