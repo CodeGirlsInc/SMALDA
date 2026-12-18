@@ -1,7 +1,7 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders } from "./test-utils";
+import { renderWithProviders } from "../test-utils/test-utils";
 
 function SimpleButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
