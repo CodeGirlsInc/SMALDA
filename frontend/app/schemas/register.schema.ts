@@ -19,6 +19,9 @@ export const registerSchema = z
       .string()
       .min(1, "auth.register.errors.confirmRequired"),
   })
+  // Cross-field check: zod validates fields individually, so matching passwords
+  // must be verified here. The error is attached to confirmPassword, and the
+  // message is an i18n key rather than literal text.
   .refine(
     data => data.password === data.confirmPassword,
     {
