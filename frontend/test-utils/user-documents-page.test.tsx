@@ -106,4 +106,30 @@ describe("DocumentsListPage", () => {
     expect(String(mockFetch.mock.calls[1][0])).toContain("page=2");
     expect(String(mockFetch.mock.calls[1][0])).toContain("limit=5");
   });
+
+  it("renders the failed-analysis badge and retry hint", async () => {
+    mockFetch.mockResolvedValue(
+      response({
+        data: [
+          {
+            id: "doc-failed",
+            title: "Unprocessed deed",
+            status: "failed_analysis",
+            createdAt: "2026-07-28T00:00:00.000Z",
+          },
+        ],
+        total: 1,
+        page: 1,
+        limit: 5,
+      }),
+    );
+
+    renderPage();
+
+    const badge = await screen.findByText("Analysis failed");
+    expect(badge).toHaveAttribute(
+      "title",
+      "Automatic analysis retries were exhausted. Please retry the document.",
+    );
+  });
 });

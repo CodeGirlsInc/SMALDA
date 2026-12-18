@@ -9,6 +9,12 @@ import { Link } from "@/i18n/navigation";
 import { apiUrl } from "@/lib/api-config";
 import { ApiError, request } from "@/lib/api-client";
 import {
+  DOCUMENT_STATUS_HINTS,
+  DOCUMENT_STATUS_LABELS,
+  normalizeDocumentStatus,
+  type DocumentStatus,
+} from "@/lib/schemas/document";
+import {
   clearLastViewedParcel,
   readLastViewedParcelId,
   saveLastViewedParcelId,
@@ -26,13 +32,6 @@ import {
 const MAP_PAGE_SIZE = 100;
 const MAP_MAX_DOCUMENTS = 1000;
 
-type DocumentStatus =
-  | "VERIFIED"
-  | "PENDING"
-  | "FLAGGED"
-  | "REJECTED"
-  | "ANALYZING";
-
 interface DocumentWithLocation {
   id: string;
   title: string;
@@ -44,37 +43,29 @@ interface DocumentWithLocation {
 }
 
 const PIN_COLOURS: Record<DocumentStatus, string> = {
-  VERIFIED: "#22c55e",
-  FLAGGED: "#eab308",
-  PENDING: "#9ca3af",
-  REJECTED: "#ef4444",
-  ANALYZING: "#3b82f6",
+  verified: "#22c55e",
+  flagged: "#eab308",
+  pending: "#9ca3af",
+  rejected: "#ef4444",
+  analyzing: "#3b82f6",
+  analyzed: "#14b8a6",
+  revoked: "#6b7280",
+  failed_analysis: "#ef4444",
 };
 
 const LABEL_CLASSES: Record<DocumentStatus, string> = {
-  VERIFIED: "bg-green-100 text-green-800 border-green-300",
-  FLAGGED: "bg-yellow-100 text-yellow-800 border-yellow-300",
-  PENDING: "bg-gray-100 text-gray-600 border-gray-300",
-  REJECTED: "bg-red-100 text-red-800 border-red-300",
-  ANALYZING: "bg-blue-100 text-blue-800 border-blue-300",
+  verified: "bg-green-100 text-green-800 border-green-300",
+  flagged: "bg-yellow-100 text-yellow-800 border-yellow-300",
+  pending: "bg-gray-100 text-gray-600 border-gray-300",
+  rejected: "bg-red-100 text-red-800 border-red-300",
+  analyzing: "bg-blue-100 text-blue-800 border-blue-300",
+  analyzed: "bg-teal-100 text-teal-800 border-teal-300",
+  revoked: "bg-gray-200 text-gray-700 border-gray-300",
+  failed_analysis: "bg-red-100 text-red-800 border-red-300",
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
-}
-
-function normalizeStatus(value: unknown): DocumentStatus {
-  const status = typeof value === "string" ? value.toUpperCase() : "";
-  if (
-    status === "VERIFIED" ||
-    status === "PENDING" ||
-    status === "FLAGGED" ||
-    status === "REJECTED" ||
-    status === "ANALYZING"
-  ) {
-    return status;
-  }
-  return "PENDING";
 }
 
 function toDocumentWithLocation(value: unknown): DocumentWithLocation | null {
@@ -109,7 +100,7 @@ function toDocumentWithLocation(value: unknown): DocumentWithLocation | null {
   return {
     id,
     title,
-    status: normalizeStatus(value.status),
+    status: normalizeDocumentStatus(value.status),
     riskScore:
       typeof value.riskScore === "number" && Number.isFinite(value.riskScore)
         ? value.riskScore
@@ -512,7 +503,7 @@ export default function MapPageContent() {
 
             {docs.length > 0 &&
               docs.map((doc) => {
-                const colour = PIN_COLOURS[doc.status] ?? PIN_COLOURS.PENDING;
+                const colour = PIN_COLOURS[doc.status];
                 const icon = createColouredIcon(colour);
                 return (
                   <Marker
@@ -530,9 +521,14 @@ export default function MapPageContent() {
                           {doc.title}
                         </p>
                         <span
-                          className={`mt-1 inline-block rounded-full border px-2 py-0.5 text-xs font-medium ${LABEL_CLASSES[doc.status] ?? LABEL_CLASSES.PENDING}`}
+                          title={
+                            DOCUMENT_STATUS_HINTS[doc.status]
+                              ? tStatus(DOCUMENT_STATUS_HINTS[doc.status] as string)
+                              : undefined
+                          }
+                          className={`mt-1 inline-block rounded-full border px-2 py-0.5 text-xs font-medium ${LABEL_CLASSES[doc.status]}`}
                         >
-                          {tStatus(doc.status.toLowerCase())}
+                          {tStatus(DOCUMENT_STATUS_LABELS[doc.status])}
                         </span>
                         {doc.riskScore != null && (
                           <p className="mt-1 text-xs text-gray-500">

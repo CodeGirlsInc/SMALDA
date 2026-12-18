@@ -14,6 +14,12 @@ export const DISPUTE_DESCRIPTION_UX_MIN_LENGTH =
   disputeContract.description.minLength;
 export const DISPUTE_DESCRIPTION_MAX_LENGTH = disputeContract.description.maxLength;
 export const disputeStatusValues = disputeContract.statuses;
+export const disputeResolutionValues = [
+  "UPHELD",
+  "REJECTED",
+  "WITHDRAWN",
+] as const;
+export type DisputeResolution = (typeof disputeResolutionValues)[number];
 
 export type DisputeStatus =
   | "open"

@@ -5,8 +5,7 @@ import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
 import { Link, useRouter } from "@/i18n/navigation";
 import { ApiError, request } from "@/lib/api-client";
-
-const MIN_PASSWORD_LENGTH = 6;
+import { passwordPolicy } from "@/lib/schemas/auth";
 
 function InvalidTokenNotice({
   title,
@@ -34,6 +33,7 @@ function InvalidTokenNotice({
 
 function ResetPasswordForm() {
   const t = useTranslations("auth.resetPassword");
+  const tGlobal = useTranslations();
   const router = useRouter();
   const token = useSearchParams().get("token");
 
@@ -69,12 +69,17 @@ function ResetPasswordForm() {
       setError(t("errorRequired"));
       return;
     }
-    if (password.length < MIN_PASSWORD_LENGTH) {
-      setError(t("errorMinLength"));
-      return;
-    }
     if (password !== confirmPassword) {
       setError(t("errorMismatch"));
+      return;
+    }
+    const parsedPassword = passwordPolicy.safeParse(password);
+    if (!parsedPassword.success) {
+      setError(
+        tGlobal(
+          parsedPassword.error.issues[0]?.message ?? "errors.password.required",
+        ),
+      );
       return;
     }
 

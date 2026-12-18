@@ -95,6 +95,31 @@ describe('AuthService', () => {
     expect(service).toBeDefined();
   });
 
+  describe('listSessions()', () => {
+    beforeEach(() => {
+      mockSessionsRepository.find.mockResolvedValueOnce([
+        { id: 'session-1' },
+        { id: 'session-2' },
+      ]);
+    });
+
+    it('marks the session the refresh token belongs to', async () => {
+      mockJwtService.verifyAsync.mockResolvedValueOnce({ sid: 'session-2' });
+
+      const sessions = await service.listSessions('user-1', 'refresh-token');
+
+      expect(sessions.map((s) => s.current)).toEqual([false, true]);
+    });
+
+    it('marks none when the refresh token is invalid', async () => {
+      mockJwtService.verifyAsync.mockRejectedValueOnce(new Error('expired'));
+
+      const sessions = await service.listSessions('user-1', 'refresh-token');
+
+      expect(sessions.map((s) => s.current)).toEqual([false, false]);
+    });
+  });
+
   describe('handleOAuthLogin()', () => {
     it('should create a new user if no existing user with same email', async () => {
       mockUsersService.findByEmail.mockResolvedValue(null);
