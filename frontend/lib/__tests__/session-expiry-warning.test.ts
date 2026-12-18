@@ -3,15 +3,12 @@ import {
   getTokenExpiryMs,
   useSessionExpiryWarning,
 } from "../session-expiry-warning";
+import { setAccessToken } from "../session";
 
-const values: Record<string, string> = {};
-let storageBlocked = false;
-const localStorage = {
-  getItem: jest.fn((key: string) => {
-    if (storageBlocked) throw new DOMException("blocked", "SecurityError");
-    return values[key] ?? null;
-  }),
-};
+const localStorageDescriptor = Object.getOwnPropertyDescriptor(
+  window,
+  "localStorage",
+);
 
 function makeToken(expiresInSeconds: number): string {
   const payload = btoa(
@@ -26,14 +23,7 @@ function makeToken(expiresInSeconds: number): string {
 beforeEach(() => {
   jest.useFakeTimers();
   jest.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
-  Object.keys(values).forEach((key) => delete values[key]);
-  values["auth-token"] = makeToken(600);
-  storageBlocked = false;
-  Object.defineProperty(window, "localStorage", {
-    configurable: true,
-    value: localStorage,
-  });
-  localStorage.getItem.mockClear();
+  setAccessToken(makeToken(600));
   Object.defineProperty(window, "confirm", {
     configurable: true,
     value: jest.fn(() => false),
@@ -44,6 +34,9 @@ afterEach(() => {
   jest.clearAllTimers();
   jest.useRealTimers();
   jest.restoreAllMocks();
+  if (localStorageDescriptor) {
+    Object.defineProperty(window, "localStorage", localStorageDescriptor);
+  }
 });
 
 describe("session expiry warning", () => {
@@ -57,7 +50,7 @@ describe("session expiry warning", () => {
   });
 
   it("postpones the prompt until a continuous typing stream stops", () => {
-    values["auth-token"] = makeToken(360);
+    setAccessToken(makeToken(360));
     const onRefresh = jest.fn().mockResolvedValue(undefined);
     const editor = document.createElement("textarea");
     document.body.appendChild(editor);
@@ -83,29 +76,34 @@ describe("session expiry warning", () => {
     editor.remove();
   });
 
-  it("handles blocked localStorage without throwing from activity", () => {
+  it("continues using the in-memory token when localStorage is unavailable", () => {
     const onRefresh = jest.fn().mockResolvedValue(undefined);
     const editor = document.createElement("input");
     document.body.appendChild(editor);
     const { unmount } = renderHook(() =>
       useSessionExpiryWarning({ onRefresh }),
     );
-    storageBlocked = true;
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      get: () => {
+        throw new DOMException("blocked", "SecurityError");
+      },
+    });
 
     expect(() => {
       act(() => {
         editor.dispatchEvent(new Event("focusin", { bubbles: true }));
         editor.dispatchEvent(new Event("input", { bubbles: true }));
-        jest.advanceTimersByTime(10 * 60 * 1000);
+        jest.advanceTimersByTime(5 * 60 * 1000);
       });
     }).not.toThrow();
-    expect(window.confirm).not.toHaveBeenCalled();
+    expect(window.confirm).toHaveBeenCalledTimes(1);
     unmount();
     editor.remove();
   });
 
   it("uses the latest refresh callback without restarting on identity changes", async () => {
-    values["auth-token"] = makeToken(1200);
+    setAccessToken(makeToken(1200));
     const firstRefresh = jest.fn().mockResolvedValue(undefined);
     const secondRefresh = jest.fn().mockResolvedValue(undefined);
     Object.defineProperty(window, "confirm", {

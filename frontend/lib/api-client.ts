@@ -1,10 +1,10 @@
 /**
- * Central fetch wrapper with JWT handling and auto refresh-on-401.
+ * Central cookie-authenticated fetch wrapper with auto refresh-on-401.
  *
  * Exports a `request(path, options)` helper that:
  *   - reads NEXT_PUBLIC_API_URL as the base URL
- *   - attaches the JWT from localStorage as a Bearer header
- *   - on 401, attempts a silent refresh via POST /api/v1/auth/refresh
+ *   - sends httpOnly cookies with requests
+ *   - on 401, attempts a silent cookie refresh via POST /api/v1/auth/refresh
  *   - if refresh also fails, clears the session and redirects to /login
  *   - parses JSON responses
  *   - throws typed ApiError for non-2xx responses
@@ -17,15 +17,9 @@
 
 import { API_BASE, getApiOrigin } from "@/lib/api-config";
 import {
-  ACCESS_TOKEN_KEY,
-  LEGACY_REFRESH_TOKEN_KEY,
-  REFRESH_TOKEN_KEY,
   clearSession,
   getAccessToken,
-  getRefreshToken,
   setAccessToken,
-  setRefreshToken,
-  clearRefreshToken,
 } from "@/lib/session";
 import {
   getPendingSessionResumeId,
@@ -38,6 +32,7 @@ export const API_V1_BASE = API_BASE;
 const REFRESH_ENDPOINT = `${API_V1_BASE}/auth/refresh`;
 const CROSS_TAB_REFRESH_GRACE_MS = 1500;
 const CROSS_TAB_REFRESH_POLL_MS = 50;
+const REFRESH_EVENT_KEY = "auth-refresh-event";
 
 export { clearSession };
 
@@ -130,38 +125,47 @@ export function classifyStatus(status: number): ApiErrorMapping {
 
 interface RefreshSnapshot {
   accessToken: string | null;
-  refreshToken: string | null;
+  refreshEvent: string | null;
+}
+
+function getRefreshEvent(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(REFRESH_EVENT_KEY);
+  } catch {
+    return null;
+  }
 }
 
 function getRefreshSnapshot(): RefreshSnapshot {
   return {
     accessToken: getAccessToken(),
-    refreshToken: getRefreshToken(),
+    refreshEvent: getRefreshEvent(),
   };
 }
 
-/**
- * If another tab already rotated the tokens while we were mid-refresh, adopt
- * its result instead of racing it (avoids the server treating our stale
- * refresh token as reused and revoking the whole token family — see #1398).
- */
-function getAdoptedRefreshToken(snapshot: RefreshSnapshot): string | null {
-  const accessToken = getAccessToken();
-  const refreshToken = getRefreshToken();
-  if (
-    accessToken &&
-    (accessToken !== snapshot.accessToken || refreshToken !== snapshot.refreshToken)
-  ) {
-    return accessToken;
+function signalRefresh(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      REFRESH_EVENT_KEY,
+      `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    );
+  } catch {
+    return;
   }
-  return null;
 }
 
-function waitForCrossTabRefresh(snapshot: RefreshSnapshot): Promise<string | null> {
-  if (typeof window === "undefined") return Promise.resolve(null);
+function hasAdoptedRefresh(snapshot: RefreshSnapshot): boolean {
+  return (
+    getAccessToken() !== snapshot.accessToken ||
+    getRefreshEvent() !== snapshot.refreshEvent
+  );
+}
 
-  const current = getAdoptedRefreshToken(snapshot);
-  if (current) return Promise.resolve(current);
+function waitForCrossTabRefresh(snapshot: RefreshSnapshot): Promise<boolean> {
+  if (typeof window === "undefined") return Promise.resolve(false);
+  if (hasAdoptedRefresh(snapshot)) return Promise.resolve(true);
 
   return new Promise((resolve) => {
     let settled = false;
@@ -175,15 +179,11 @@ function waitForCrossTabRefresh(snapshot: RefreshSnapshot): Promise<string | nul
       if (poll) clearInterval(poll);
       if (timeout) clearTimeout(timeout);
       window.removeEventListener("storage", handleStorage);
-      resolve(getAdoptedRefreshToken(snapshot));
+      resolve(hasAdoptedRefresh(snapshot));
     };
 
     handleStorage = (event: StorageEvent) => {
-      if (
-        event.key === ACCESS_TOKEN_KEY ||
-        event.key === REFRESH_TOKEN_KEY ||
-        event.key === LEGACY_REFRESH_TOKEN_KEY
-      ) {
+      if (event.key === REFRESH_EVENT_KEY) {
         finish();
       }
     };
@@ -220,7 +220,7 @@ function redirectToLogin(): SessionStateResult<void> {
 
 // ── Refresh logic ───────────────────────────────────────────────────────────
 
-let refreshPromise: Promise<string> | null = null;
+let refreshPromise: Promise<void> | null = null;
 let refreshAbortController: AbortController | null = null;
 let authGeneration = 0;
 
@@ -242,10 +242,10 @@ export function invalidateRefresh(): void {
 }
 
 /**
- * Attempt a silent token refresh. Deduplicates concurrent refresh calls
- * so that multiple 401s in-flight only trigger one refresh request.
+ * Attempt a silent cookie refresh. Deduplicates concurrent refresh calls so
+ * multiple 401s in-flight only trigger one refresh request.
  */
-async function refreshAccessToken(expectedAccessToken?: string): Promise<string> {
+async function refreshAccessToken(expectedAccessToken?: string): Promise<void> {
   if (refreshPromise) return refreshPromise;
 
   const currentAccessToken = getAccessToken();
@@ -254,7 +254,7 @@ async function refreshAccessToken(expectedAccessToken?: string): Promise<string>
     currentAccessToken &&
     currentAccessToken !== expectedAccessToken
   ) {
-    return currentAccessToken;
+    return;
   }
 
   const generation = authGeneration;
@@ -264,16 +264,9 @@ async function refreshAccessToken(expectedAccessToken?: string): Promise<string>
   refreshPromise = (async () => {
     const snapshot = getRefreshSnapshot();
     try {
-      const refreshToken = snapshot.refreshToken;
-      if (!refreshToken) {
-        throw new RefreshError(null, true);
-      }
-
       const res = await fetch(REFRESH_ENDPOINT, {
         method: "POST",
         credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refreshToken }),
         signal: controller.signal,
       });
 
@@ -289,36 +282,25 @@ async function refreshAccessToken(expectedAccessToken?: string): Promise<string>
 
       const data = (await res.json()) as {
         access_token?: string;
-        refresh_token?: string;
       };
       if (typeof data.access_token !== "string" || !data.access_token) {
         throw new RefreshError(res.status, false);
       }
       if (
         generation !== authGeneration ||
-        controller.signal.aborted ||
-        getRefreshToken() !== refreshToken
+        controller.signal.aborted
       ) {
         throw new RefreshInvalidatedError();
       }
 
       setAccessToken(data.access_token);
-      // The backend rotates the refresh token on every use (see #1398's
-      // reuse-detection); persist whatever it returns or the next refresh
-      // will look like reuse of an already-rotated token.
-      if (typeof data.refresh_token === "string" && data.refresh_token) {
-        setRefreshToken(data.refresh_token);
-      } else {
-        clearRefreshToken();
-      }
-      return data.access_token;
+      signalRefresh();
     } catch (error) {
       if (error instanceof RefreshInvalidatedError) throw error;
       if (generation !== authGeneration || controller.signal.aborted) {
         throw new RefreshInvalidatedError();
       }
-      const adoptedToken = await waitForCrossTabRefresh(snapshot);
-      if (adoptedToken) return adoptedToken;
+      if (await waitForCrossTabRefresh(snapshot)) return;
       if (error instanceof RefreshError) throw error;
       throw new RefreshError(null, false);
     } finally {
@@ -330,15 +312,15 @@ async function refreshAccessToken(expectedAccessToken?: string): Promise<string>
   return refreshPromise;
 }
 
-export async function refreshSession(): Promise<string> {
-  return refreshAccessToken();
+export async function refreshSession(): Promise<void> {
+  await refreshAccessToken();
 }
 
 // ── Request helper ──────────────────────────────────────────────────────────
 
 export interface RequestOptions extends Omit<RequestInit, "body"> {
   body?: BodyInit | null | unknown;
-  /** Skip the automatic JWT Bearer header (default: false). */
+  /** Skip automatic refresh handling (default: false). */
   anonymous?: boolean;
 }
 
@@ -396,17 +378,13 @@ async function executeRequest(
   const requestGeneration = authGeneration;
   const url = path.startsWith("http") ? path : `${API_ORIGIN}${path}`;
 
-  const doFetch = async (token: string | null): Promise<Response> => {
+  const doFetch = async (): Promise<Response> => {
     const headers = new Headers(fetchOpts.headers);
     const isFormData =
       typeof FormData !== "undefined" && fetchOpts.body instanceof FormData;
     if (!headers.has("Content-Type") && !isFormData) {
       headers.set("Content-Type", "application/json");
     }
-    if (!anonymous && token && !headers.has("Authorization")) {
-      headers.set("Authorization", `Bearer ${token}`);
-    }
-
     let body: BodyInit | null | undefined = undefined;
     if (fetchOpts.body !== undefined && fetchOpts.body !== null) {
       if (isFormData) {
@@ -435,7 +413,7 @@ async function executeRequest(
   let requestAccessToken: string | null = null;
   try {
     requestAccessToken = anonymous ? null : getAccessToken();
-    res = await doFetch(requestAccessToken);
+    res = await doFetch();
   } catch {
     throw new ApiError({
       status: null,
@@ -450,8 +428,8 @@ async function executeRequest(
 
   if (res.status === 401 && !anonymous) {
     try {
-      const newToken = await refreshAccessToken(requestAccessToken ?? undefined);
-      res = await doFetch(newToken);
+      await refreshAccessToken(requestAccessToken ?? undefined);
+      res = await doFetch();
     } catch (error) {
       if (isRefreshInvalidatedError(error)) {
         throw invalidatedRequestError();

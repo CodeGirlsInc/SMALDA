@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/card";
 import { useDateFormatting } from "@/i18n/formatting";
 import { apiUrl } from "@/lib/api-config";
-import { getAccessToken } from "@/lib/session";
+import { request } from "@/lib/api-client";
 import {
   Table,
   TableHeader,
@@ -40,11 +40,6 @@ interface PaginatedAccessLogs {
 }
 
 const PAGE_SIZE = 20;
-
-function getAuthHeaders(): HeadersInit {
-  const token = getAccessToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
 
 export default function AdminAuditLogsPage() {
   const t = useTranslations("adminAuditLogs");
@@ -82,15 +77,9 @@ export default function AdminAuditLogsPage() {
     }
 
     try {
-      const response = await fetch(apiUrl("/admin/access-logs", params), {
-        credentials: "include",
-        headers: getAuthHeaders(),
-      });
-      if (!response.ok) {
-        throw new Error(`Failed to load audit logs (${response.status})`);
-      }
-
-      const result = (await response.json()) as PaginatedAccessLogs;
+      const result = await request<PaginatedAccessLogs>(
+        apiUrl("/admin/access-logs", params),
+      );
       setAuditLogs(Array.isArray(result.data) ? result.data : []);
       setTotal(result.total ?? 0);
       setTotalPages(result.totalPages ?? 0);

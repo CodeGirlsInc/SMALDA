@@ -4,7 +4,6 @@ import { getSiteUrl } from '@/lib/site-url';
 
 export default function robots(): MetadataRoute.Robots {
   const protectedPaths = [
-    '/dashboard',
     '/documents',
     '/admin',
     '/map',
@@ -15,16 +14,14 @@ export default function robots(): MetadataRoute.Robots {
     '/2fa',
   ];
 
-  // Generate disallow entries for all locales
-  const disallowedPaths: string[] = ['/verify/', '/api/'];
-  
-  for (const path of protectedPaths) {
-    for (const locale of routing.locales) {
-      if (locale === routing.defaultLocale) {
-        disallowedPaths.push(`${path}/`);
-      } else {
-        disallowedPaths.push(`/${locale}${path}/`);
-      }
+  const disallowedPaths: string[] = ['/api/'];
+
+  for (const locale of routing.locales) {
+    const localePrefix =
+      locale === routing.defaultLocale ? '' : `/${locale}`;
+    disallowedPaths.push(`${localePrefix}/verify/`);
+    for (const path of protectedPaths) {
+      disallowedPaths.push(`${localePrefix}${path}/`);
     }
   }
 

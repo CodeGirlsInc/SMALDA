@@ -7,7 +7,7 @@ import ParcelSidebar, {
 } from "@/components/map/ParcelSidebar";
 import { Link } from "@/i18n/navigation";
 import { apiUrl } from "@/lib/api-config";
-import { getAccessToken } from "@/lib/session";
+import { ApiError, request } from "@/lib/api-client";
 import {
   clearLastViewedParcel,
   readLastViewedParcelId,
@@ -58,11 +58,6 @@ const LABEL_CLASSES: Record<DocumentStatus, string> = {
   REJECTED: "bg-red-100 text-red-800 border-red-300",
   ANALYZING: "bg-blue-100 text-blue-800 border-blue-300",
 };
-
-function getAuthHeaders(): HeadersInit {
-  const token = getAccessToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -134,16 +129,9 @@ type ParcelLookup =
 
 async function fetchDocumentById(id: string): Promise<ParcelLookup> {
   try {
-    const response = await fetch(
+    const payload = await request<unknown>(
       apiUrl(`/documents/${encodeURIComponent(id)}`),
-      { credentials: "include", headers: getAuthHeaders() },
     );
-    if (response.status === 403 || response.status === 404) {
-      return { kind: "missing" };
-    }
-    if (!response.ok) return { kind: "transient" };
-
-    const payload: unknown = await response.json();
     if (
       !isRecord(payload) ||
       typeof payload.id !== "string" ||
@@ -154,21 +142,22 @@ async function fetchDocumentById(id: string): Promise<ParcelLookup> {
 
     const document = toDocumentWithLocation(payload);
     return document ? { kind: "found", document } : { kind: "missing" };
-  } catch {
+  } catch (error) {
+    if (
+      error instanceof ApiError &&
+      (error.status === 403 || error.status === 404)
+    ) {
+      return { kind: "missing" };
+    }
     return { kind: "transient" };
   }
 }
 
 async function fetchCurrentUserId(): Promise<string | null> {
   try {
-    const response = await fetch(apiUrl("/auth/me"), {
-      credentials: "include",
-      headers: getAuthHeaders(),
+    const body = await request<unknown>(apiUrl("/auth/me"), {
       cache: "no-store",
     });
-    if (!response.ok) return null;
-
-    const body: unknown = await response.json();
     if (!isRecord(body) || typeof body.id !== "string" || !body.id) {
       return null;
     }
@@ -261,15 +250,9 @@ export default function MapPageContent() {
           page: String(page),
           limit: String(MAP_PAGE_SIZE),
         });
-        const res = await fetch(apiUrl("/documents", params), {
-          credentials: "include",
-          headers: getAuthHeaders(),
-        });
-        if (!res.ok) {
-          throw new Error(`Failed to load documents (${res.status})`);
-        }
-
-        const payload: unknown = await res.json();
+        const payload = await request<unknown>(
+          apiUrl("/documents", params),
+        );
         const pageData = Array.isArray(payload)
           ? payload
           : isRecord(payload) && Array.isArray(payload.data)

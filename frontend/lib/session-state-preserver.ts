@@ -13,7 +13,7 @@
  * original file again through the upload flow.
  */
 
-import { ACCESS_TOKEN_KEY } from "@/lib/session";
+import { getAccessToken } from "@/lib/session";
 
 const SESSION_STATE_PREFIX = "smalda-session-state:";
 const PENDING_RESUMES_KEY = `${SESSION_STATE_PREFIX}__pending__`;
@@ -95,11 +95,7 @@ function getStorage(): Storage | null {
 
 function readAccessToken(): SessionStateResult<string | null> {
   if (typeof window === "undefined") return failure("unavailable");
-  try {
-    return { ok: true, value: window.localStorage.getItem(ACCESS_TOKEN_KEY) };
-  } catch {
-    return failure("storage", ACCESS_TOKEN_KEY);
-  }
+  return { ok: true, value: getAccessToken() };
 }
 
 function readItem(

@@ -1,4 +1,4 @@
-import { logoutSession } from "@/lib/session";
+import { initCrossTabLogoutSync, logoutSession } from "@/lib/session";
 
 const originalFetch = globalThis.fetch;
 let mockFetch: jest.Mock;
@@ -26,10 +26,14 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
-describe("logoutSession", () => {
-  it("calls the versioned backend endpoint and clears local credentials", async () => {
+describe("cookie-backed session", () => {
+  it("removes legacy tokens and revokes the session with cookies", async () => {
     store["auth-token"] = "access-token";
     store["auth-refresh-token"] = "refresh-token";
+
+    const cleanup = initCrossTabLogoutSync();
+    expect(store["auth-token"]).toBeUndefined();
+    expect(store["auth-refresh-token"]).toBeUndefined();
 
     await logoutSession();
 
@@ -38,13 +42,10 @@ describe("logoutSession", () => {
       expect.objectContaining({
         method: "POST",
         credentials: "include",
-        headers: {
-          Authorization: "Bearer access-token",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ refreshToken: "refresh-token" }),
       }),
     );
     expect(store["auth-token"]).toBeUndefined();
+    expect(store["auth-refresh-token"]).toBeUndefined();
+    cleanup();
   });
 });
