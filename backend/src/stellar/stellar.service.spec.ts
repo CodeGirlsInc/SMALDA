@@ -48,7 +48,7 @@ describe('StellarService', () => {
   let service: StellarService;
 
   const defaultConfig: Record<string, string> = {
-    STELLAR_SECRET_KEY: 'SSECRETKEY123456789012345678901234567890',
+    STELLAR_SECRET_KEY: 'SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
     STELLAR_HORIZON_URL: 'https://horizon-testnet.stellar.org',
     STELLAR_NETWORK: 'Test SDF Network ; September 2015',
   };
@@ -101,6 +101,16 @@ describe('StellarService', () => {
       expect(() => createService({ STELLAR_SECRET_KEY: '' })).toThrow(
         InternalServerErrorException,
       );
+    });
+
+    it('should throw a clear InternalServerErrorException for an invalid seed', () => {
+      const { Keypair } = require('stellar-sdk');
+      (Keypair.fromSecret as jest.Mock).mockImplementationOnce(() => {
+        throw new Error('invalid encoded string');
+      });
+      expect(() =>
+        createService({ STELLAR_SECRET_KEY: 'your-stellar-secret-key' }),
+      ).toThrow(/STELLAR_SECRET_KEY|valid Stellar secret seed/i);
     });
 
     it('should never default to mainnet', () => {

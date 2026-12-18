@@ -245,7 +245,8 @@ jobs:
       REDIS_PORT: 6379
       REDIS_PASSWORD: ''
       STELLAR_NETWORK: Test SDF Network ; September 2015
-      STELLAR_SECRET_KEY: SDUMMYTESTKEYFORCIE2E123456789012345678901234567890
+      # Well-formed seed of 32 zero bytes: passes validation, holds nothing.
+      STELLAR_SECRET_KEY: SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSU2
       STELLAR_HORIZON_URL: https://horizon-testnet.stellar.org
       JWT_SECRET: ci-test-secret-32-chars-minimum-ok
       JWT_REFRESH_SECRET: ci-test-refresh-secret-32-chars-ok

@@ -367,7 +367,7 @@ export class RiskAssessmentService {
     }
 
     const configuredRadius = parseFloat(
-      this.configService.get<string>('OVERLAP_PROXIMITY_KM') || '0.1',
+      String(this.configService.get('OVERLAP_PROXIMITY_KM') ?? '0.1'),
     );
     const proximityRadiusKm =
       Number.isFinite(configuredRadius) && configuredRadius >= 0

@@ -63,7 +63,13 @@ export class StellarService {
       );
     }
 
-    this.anchorKeypair = Keypair.fromSecret(secretKey);
+    try {
+      this.anchorKeypair = Keypair.fromSecret(secretKey);
+    } catch {
+      throw new InternalServerErrorException(
+        'STELLAR_SECRET_KEY is not a valid Stellar secret seed (expected S + 55 base32 characters). Update your .env; the value from .env.example is only a placeholder.',
+      );
+    }
     this.accountId = this.anchorKeypair.publicKey();
     this.server = new Horizon.Server(horizonUrl);
   }
