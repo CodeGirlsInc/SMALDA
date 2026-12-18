@@ -80,7 +80,7 @@
         "strong": "Strong"
       },
       "requirements": {
-        "length": "At least 8 characters",
+        "length": "At least {count} characters",
         "uppercase": "One uppercase letter",
         "lowercase": "One lowercase letter",
         "number": "One number",
@@ -244,7 +244,9 @@
       "analyzing": "Analyzing",
       "verified": "Verified",
       "flagged": "Flagged",
-      "rejected": "Rejected"
+      "rejected": "Rejected",
+      "failed_analysis": "Analysis failed",
+      "failed_analysis_hint": "Automatic analysis retries were exhausted. Please retry the document."
     },
     "table": {
       "name": "Document name",

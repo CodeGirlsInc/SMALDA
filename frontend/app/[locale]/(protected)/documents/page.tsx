@@ -6,13 +6,13 @@ import { Link } from "@/i18n/navigation";
 import { useDateFormatting } from "@/i18n/formatting";
 import { request } from "@/lib/api-client";
 import { apiUrl } from "@/lib/api-config";
-
-type DocumentStatus =
-  | "pending"
-  | "analyzing"
-  | "verified"
-  | "flagged"
-  | "rejected";
+import {
+  DOCUMENT_STATUS_HINTS,
+  DOCUMENT_STATUS_LABELS,
+  DOCUMENT_STATUS_VALUES,
+  normalizeDocumentStatus,
+  type DocumentStatus,
+} from "@/lib/schemas/document";
 type StatusFilter = "all" | DocumentStatus;
 
 interface DocumentItem {
@@ -36,31 +36,17 @@ interface PaginatedDocuments {
 const PAGE_SIZE = 5;
 const MAX_DOCUMENT_LIMIT = 100;
 const MAX_DOCUMENT_PAGE = 10000;
-const DOCUMENT_STATUSES: DocumentStatus[] = [
-  "pending",
-  "analyzing",
-  "verified",
-  "flagged",
-  "rejected",
-];
-
 const STATUS_BADGE_CLASSES: Record<DocumentStatus, string> = {
   pending: "bg-yellow-500/10 text-yellow-400 border-yellow-500/30",
   analyzing: "bg-blue-500/10 text-blue-400 border-blue-500/30",
   verified: "bg-green-500/10 text-green-400 border-green-500/30",
   flagged: "bg-orange-500/10 text-orange-400 border-orange-500/30",
   rejected: "bg-red-500/10 text-red-400 border-red-500/30",
+  failed_analysis: "bg-red-500/10 text-red-400 border-red-500/30",
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
-}
-
-function normalizeStatus(value: unknown): DocumentStatus {
-  const status = typeof value === "string" ? value.toLowerCase() : "";
-  return DOCUMENT_STATUSES.includes(status as DocumentStatus)
-    ? (status as DocumentStatus)
-    : "pending";
 }
 
 function toNullableNumber(value: unknown): number | null {
@@ -86,7 +72,7 @@ function parseDocumentsResponse(payload: unknown): PaginatedDocuments {
     return {
       id: item.id,
       title: item.title,
-      status: normalizeStatus(item.status),
+      status: normalizeDocumentStatus(item.status),
       riskScore: toNullableNumber(item.riskScore),
       riskFlags: Array.isArray(item.riskFlags)
         ? item.riskFlags.filter((flag): flag is string => typeof flag === "string")
@@ -263,9 +249,9 @@ export default function DocumentsListPage() {
             className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none"
           >
             <option value="all">{t("filters.allStatuses")}</option>
-            {DOCUMENT_STATUSES.map((status) => (
+            {DOCUMENT_STATUS_VALUES.map((status) => (
               <option key={status} value={status}>
-                {t(`status.${status}`)}
+                {t(`status.${DOCUMENT_STATUS_LABELS[status]}`)}
               </option>
             ))}
           </select>
@@ -334,11 +320,16 @@ export default function DocumentsListPage() {
                     </td>
                     <td className="px-6 py-4">
                       <span
+                        title={
+                          DOCUMENT_STATUS_HINTS[document.status]
+                            ? t(`status.${DOCUMENT_STATUS_HINTS[document.status]}`)
+                            : undefined
+                        }
                         className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
                           STATUS_BADGE_CLASSES[document.status]
                         }`}
                       >
-                        {t(`status.${document.status}`)}
+                        {t(`status.${DOCUMENT_STATUS_LABELS[document.status]}`)}
                       </span>
                     </td>
                     <td className="px-6 py-4 text-xs text-gray-400">

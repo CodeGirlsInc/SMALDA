@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
 import { ApiError, clearSession, request } from "@/lib/api-client";
 import { apiUrl } from "@/lib/api-config";
-import { passwordSchema } from "@/app/schemas/register.schema";
+import { passwordPolicy } from "@/lib/schemas/auth";
 
 // ─────────────────────────────────────────────
 // Types
@@ -106,7 +106,7 @@ function ChangePasswordForm() {
       setError("New passwords do not match.");
       return;
     }
-    const parsed = passwordSchema.safeParse(form.next);
+    const parsed = passwordPolicy.safeParse(form.next);
     if (!parsed.success) {
       setError(
         t(parsed.error.issues[0]?.message ?? "errors.password.minLength"),

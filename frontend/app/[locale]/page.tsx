@@ -8,17 +8,17 @@ import { apiRequest } from "@/lib/api-client";
 import { apiUrl } from "@/lib/api-config";
 import { EmptyState } from "@/components/EmptyState";
 import Skeleton from "@/components/Skeleton";
+import {
+  DOCUMENT_STATUS_HINTS,
+  DOCUMENT_STATUS_LABELS,
+  DOCUMENT_STATUS_VALUES,
+  normalizeDocumentStatus,
+  type DocumentStatus,
+} from "@/lib/schemas/document";
 
 // ---------------------------------------------------------------------------
 // Types matching the backend Document entity (GET /documents response)
 // ---------------------------------------------------------------------------
-
-type DocumentStatus =
-  | "pending"
-  | "analyzing"
-  | "verified"
-  | "flagged"
-  | "rejected";
 
 interface DocumentSummary {
   id: string;
@@ -37,13 +37,7 @@ interface PaginatedDocuments {
   limit: number;
 }
 
-const STATUS_ORDER: DocumentStatus[] = [
-  "pending",
-  "analyzing",
-  "verified",
-  "flagged",
-  "rejected",
-];
+const STATUS_ORDER: readonly DocumentStatus[] = DOCUMENT_STATUS_VALUES;
 
 const STATUS_BAR_COLOR: Record<DocumentStatus, string> = {
   pending: "bg-yellow-400",
@@ -51,6 +45,7 @@ const STATUS_BAR_COLOR: Record<DocumentStatus, string> = {
   verified: "bg-green-500",
   flagged: "bg-red-500",
   rejected: "bg-gray-400",
+  failed_analysis: "bg-red-600",
 };
 
 // ---------------------------------------------------------------------------
@@ -73,6 +68,8 @@ function statusBadgeClass(status: DocumentStatus): string {
       return `${base} bg-gray-200 text-gray-700`;
     case "analyzing":
       return `${base} bg-blue-100 text-blue-800`;
+    case "failed_analysis":
+      return `${base} bg-red-100 text-red-800`;
     default:
       return `${base} bg-yellow-100 text-yellow-800`;
   }
@@ -141,7 +138,15 @@ export default function DashboardPage() {
       const json = await apiRequest<PaginatedDocuments>(
         apiUrl("/documents", { page: 1, limit: STATS_SAMPLE_LIMIT }),
       );
-      setStats(computeStats(json));
+      setStats(
+        computeStats({
+          ...json,
+          data: json.data.map((doc) => ({
+            ...doc,
+            status: normalizeDocumentStatus(doc.status),
+          })),
+        }),
+      );
     } catch {
       setError(t("loadError"));
     } finally {
@@ -265,7 +270,9 @@ export default function DashboardPage() {
                 return (
                   <div key={status} className="flex items-center gap-3">
                     <span className="w-20 shrink-0 text-xs font-medium text-gray-600">
-                      {tDocuments(`status.${status}`)}
+                      {tDocuments(
+                        `status.${DOCUMENT_STATUS_LABELS[status]}`,
+                      )}
                     </span>
                     <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-gray-100">
                       <div
@@ -337,8 +344,19 @@ export default function DashboardPage() {
                         </Link>
                       </td>
                       <td className="px-4 py-3">
-                        <span className={statusBadgeClass(doc.status)}>
-                          {tDocuments(`status.${doc.status}`)}
+                        <span
+                          className={statusBadgeClass(doc.status)}
+                          title={
+                            DOCUMENT_STATUS_HINTS[doc.status]
+                              ? tDocuments(
+                                  `status.${DOCUMENT_STATUS_HINTS[doc.status]}`,
+                                )
+                              : undefined
+                          }
+                        >
+                          {tDocuments(
+                            `status.${DOCUMENT_STATUS_LABELS[doc.status]}`,
+                          )}
                         </span>
                       </td>
                       <td className="px-4 py-3">

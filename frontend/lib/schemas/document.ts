@@ -25,8 +25,29 @@ export const documentStatusSchema = z.enum([
   "verified",
   "flagged",
   "rejected",
+  "failed_analysis",
 ]);
 export type DocumentStatus = z.infer<typeof documentStatusSchema>;
+export const DOCUMENT_STATUS_VALUES = documentStatusSchema.options;
+
+export const DOCUMENT_STATUS_LABELS = {
+  pending: "pending",
+  analyzing: "analyzing",
+  verified: "verified",
+  flagged: "flagged",
+  rejected: "rejected",
+  failed_analysis: "failed_analysis",
+} as const satisfies Record<DocumentStatus, string>;
+
+export const DOCUMENT_STATUS_HINTS = {
+  failed_analysis: "failed_analysis_hint",
+} as const satisfies Partial<Record<DocumentStatus, string>>;
+
+export function normalizeDocumentStatus(value: unknown): DocumentStatus {
+  const status = typeof value === "string" ? value.toLowerCase() : "";
+  const parsed = documentStatusSchema.safeParse(status);
+  return parsed.success ? parsed.data : "pending";
+}
 
 export interface DocumentListItem {
   id: string;

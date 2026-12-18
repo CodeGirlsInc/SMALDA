@@ -80,7 +80,7 @@
         "strong": "Fuerte"
       },
       "requirements": {
-        "length": "Al menos 8 caracteres",
+        "length": "Al menos {count} caracteres",
         "uppercase": "Una letra mayúscula",
         "lowercase": "Una letra minúscula",
         "number": "Un número",
@@ -244,7 +244,9 @@
       "analyzing": "Analizando",
       "verified": "Verificado",
       "flagged": "Marcado",
-      "rejected": "Rechazado"
+      "rejected": "Rechazado",
+      "failed_analysis": "Análisis fallido",
+      "failed_analysis_hint": "Se agotaron los reintentos de análisis automáticos. Vuelve a intentar el documento."
     },
     "table": {
       "name": "Nombre del documento",

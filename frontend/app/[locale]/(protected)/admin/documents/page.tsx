@@ -8,17 +8,17 @@ import { useRouter, usePathname } from "@/i18n/navigation";
 import { EmptyState } from "@/components/EmptyState";
 import { apiUrl } from "@/lib/api-config";
 import { getAccessToken } from "@/lib/session";
+import {
+  DOCUMENT_STATUS_HINTS,
+  DOCUMENT_STATUS_LABELS,
+  DOCUMENT_STATUS_VALUES,
+  normalizeDocumentStatus,
+  type DocumentStatus,
+} from "@/lib/schemas/document";
 
 // ---------------------------------------------------------------------------
 // Types matching the backend Document entity + User owner
 // ---------------------------------------------------------------------------
-
-type DocumentStatus =
-  | "pending"
-  | "analyzing"
-  | "verified"
-  | "flagged"
-  | "rejected";
 
 interface AdminDocument {
   id: string;
@@ -63,6 +63,8 @@ function statusBadge(status: DocumentStatus): string {
       return `${base} bg-gray-200 text-gray-700`;
     case "analyzing":
       return `${base} bg-blue-100 text-blue-800`;
+    case "failed_analysis":
+      return `${base} bg-red-100 text-red-800`;
     default:
       return `${base} bg-yellow-100 text-yellow-800`;
   }
@@ -290,11 +292,11 @@ export default function AdminDocumentsPage() {
               className="w-full border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="">{t("filters.allStatuses")}</option>
-              <option value="pending">{t("status.pending")}</option>
-              <option value="analyzing">{t("status.analyzing")}</option>
-              <option value="verified">{t("status.verified")}</option>
-              <option value="flagged">{t("status.flagged")}</option>
-              <option value="rejected">{t("status.rejected")}</option>
+              {DOCUMENT_STATUS_VALUES.map((status) => (
+                <option key={status} value={status}>
+                  {t(`status.${DOCUMENT_STATUS_LABELS[status]}`)}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -499,8 +501,19 @@ export default function AdminDocumentsPage() {
                     </div>
                   </td>
                   <td className="px-4 py-3">
-                    <span className={statusBadge(doc.status)}>
-                      {t(`status.${doc.status}`)}
+                    <span
+                      className={statusBadge(normalizeDocumentStatus(doc.status))}
+                      title={
+                        DOCUMENT_STATUS_HINTS[normalizeDocumentStatus(doc.status)]
+                          ? t(
+                              `status.${DOCUMENT_STATUS_HINTS[normalizeDocumentStatus(doc.status)]}`,
+                            )
+                          : undefined
+                      }
+                    >
+                      {t(
+                        `status.${DOCUMENT_STATUS_LABELS[normalizeDocumentStatus(doc.status)]}`,
+                      )}
                     </span>
                   </td>
                   <td className="px-4 py-3">
