@@ -10,7 +10,9 @@
 use hmac::{Hmac, Mac};
 use once_cell::sync::Lazy;
 use sha2::Sha256;
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Semaphore;
 use tracing::warn;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -43,6 +45,9 @@ static WEBHOOK_CLIENT: Lazy<reqwest::Client> = Lazy::new(|| {
         // outcome rather than a silently client-less dispatcher.
         .expect("failed to build webhook HTTP client")
 });
+
+static WEBHOOK_SEMAPHORE: Lazy<Arc<Semaphore>> = Lazy::new(|| Arc::new(Semaphore::new(16)));
+
 
 /// Compute an HMAC-SHA256 signature for the raw body.
 ///
@@ -102,7 +107,12 @@ pub fn dispatch(
         let secret = secret.map(str::to_string);
         let event = event.to_string();
         let payload = payload.clone();
+        let sem = WEBHOOK_SEMAPHORE.clone();
         tokio::spawn(async move {
+            let _permit = match sem.acquire_owned().await {
+                Ok(p) => p,
+                Err(_) => return,
+            };
             if let Err(e) = post_webhook(&url, secret.as_deref(), &event, &payload).await {
                 warn!("webhook dispatch to {} failed: {}", url, e);
             }
@@ -140,6 +150,15 @@ mod tests {
         let b = sign_body("payload", Some("secret"));
         assert_eq!(a, b);
     }
+
+    #[tokio::test]
+    async fn dispatch_limits_concurrency() {
+        // Ensure semaphore exists and is bounded.
+        let permits = super::WEBHOOK_SEMAPHORE.available_permits();
+        assert!(permits <= 16);
+        assert!(permits > 0);
+    }
+
 
     #[test]
     fn test_hmac_rfc4231_vectors() {

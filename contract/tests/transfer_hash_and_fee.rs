@@ -38,6 +38,9 @@ fn test_state() -> AppState {
         submit_rate_limiter: build_rate_limiter(1_000, 1_000),
         webhook_urls: Vec::new(),
         webhook_secret: None,
+        metrics_token: None,
+        write_api_token: None,
+        audit_token: None,
     }
 }
 

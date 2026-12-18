@@ -27,6 +27,7 @@ fn state() -> AppState {
         webhook_secret: None,
         metrics_token: None,
         write_api_token: Some(TOKEN.to_string()),
+        audit_token: None,
     }
 }
 

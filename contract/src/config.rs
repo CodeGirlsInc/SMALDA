@@ -474,6 +474,7 @@ mod tests {
             "WEBHOOK_SECRET",
             "METRICS_TOKEN",
             "VERIFIER_API_TOKEN",
+            "AUDIT_API_TOKEN",
             "CACHE_VERIFICATION_TTL",
             "SHUTDOWN_TIMEOUT_SECS",
         ];

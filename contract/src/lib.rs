@@ -110,12 +110,34 @@ async fn enforce_rate_limit(
     ) {
         return next.run(req).await;
     }
-    let limiter = if path == "/submit" || path == "/v1/submit" {
+    // Writes have their own tier so public verify traffic cannot block them (#1675).
+    let limiter = if matches!(
+        path.strip_prefix("/v1").unwrap_or(path),
+        "/submit" | "/revoke" | "/transfer"
+    ) {
         &state.submit_rate_limiter
     } else {
         &state.rate_limiter
     };
-    if let Err(retry_after_secs) = limiter.check() {
+    let remote = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|info| info.0.ip());
+    // Only a token that matches the configured credential gets its own bucket;
+    // otherwise a caller could dodge the quota by sending a new token each time.
+    let token = req
+        .headers()
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .filter(|token| {
+            state
+                .write_api_token
+                .as_deref()
+                .is_some_and(|expected| constant_time_eq(token.as_bytes(), expected.as_bytes()))
+        });
+    let client_key = rate_limit::client_key_from_headers(req.headers(), remote, token);
+    if let Err(retry_after_secs) = limiter.check_key(&client_key) {
         // Without this header a client has to guess: fixed sleeps either waste
         // the quota or retry straight into another rejection.
         return (
@@ -232,10 +254,10 @@ pub struct AppState {
     pub cache: Arc<CacheBackend>,
     pub metrics: Arc<MetricsRegistry>,
     pub stellar_secret_key: String,
-    /// Process-wide limiter for verification and other non-submit routes.
-    pub rate_limiter: rate_limit::RateLimitPolicy,
-    /// Lower independent process-wide quota for document submissions.
-    pub submit_rate_limiter: rate_limit::RateLimitPolicy,
+    /// Per-client limiter for verification and other non-write routes.
+    pub rate_limiter: std::sync::Arc<rate_limit::RateLimitPolicy>,
+    /// Lower independent per-client quota for `/submit`, `/revoke` and `/transfer`.
+    pub submit_rate_limiter: std::sync::Arc<rate_limit::RateLimitPolicy>,
     /// Comma-separated webhook URLs parsed from `WEBHOOK_URLS` (CT-38).
     pub webhook_urls: Vec<String>,
     /// Shared secret used to sign webhook payloads (CT-38).
@@ -245,6 +267,9 @@ pub struct AppState {
     pub metrics_token: Option<String>,
     /// Bearer token required on `/submit`, `/revoke` and `/transfer` when set.
     pub write_api_token: Option<String>,
+    /// Bearer token guarding `/audit` (#1684). `None` leaves it open, which is
+    /// only intended for local development.
+    pub audit_token: Option<String>,
 }
 
 // Request/Response types
@@ -302,8 +327,6 @@ pub struct HealthResponse {
     pub status: String,
     pub stellar_connected: bool,
     pub redis_connected: bool,
-    pub circuit_state: String,
-    pub circuit_failures: u32,
 }
 
 /// Response type for document verification history
@@ -425,7 +448,6 @@ async fn record_audit_event(
     }
 }
 
-/// GET /audit — read back emitted audit events, most recent first (CT-39).
 fn extract_bearer(headers: &axum::http::HeaderMap) -> Option<&str> {
     headers
         .get(axum::http::header::AUTHORIZATION)
@@ -433,6 +455,7 @@ fn extract_bearer(headers: &axum::http::HeaderMap) -> Option<&str> {
         .and_then(|v| v.strip_prefix("Bearer "))
 }
 
+/// GET /audit — read back emitted audit events, most recent first (CT-39).
 pub async fn audit_log_handler(
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
@@ -476,23 +499,38 @@ pub fn app(state: AppState) -> Router {
     routes::app(state)
 }
 
+static HEALTH_CACHE: once_cell::sync::Lazy<std::sync::Mutex<Option<(std::time::Instant, bool, bool)>>> =
+    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(None));
+const HEALTH_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(5);
+
 // Health check endpoint
 pub async fn health_check(State(state): State<AppState>) -> impl IntoResponse {
+    let now = std::time::Instant::now();
+    if let Some((at, stellar_ok, redis_ok)) = HEALTH_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    {
+        if now.duration_since(at) < HEALTH_CACHE_TTL {
+            let status = if stellar_ok && redis_ok { "healthy" } else { "degraded" };
+            let code = if stellar_ok && redis_ok { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
+            return (
+                code,
+                Json(HealthResponse {
+                    status: status.to_string(),
+                    stellar_connected: stellar_ok,
+                    redis_connected: redis_ok,
+                }),
+            );
+        }
+    }
+
     let stellar_ok = state.stellar.check_connection().await;
     let redis_ok = state.cache.check_connection().await;
+    *HEALTH_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((now, stellar_ok, redis_ok));
 
-    let status = if stellar_ok && redis_ok {
-        "healthy"
-    } else {
-        "degraded"
-    };
-
-    // Report 503 when a dependency is down so probes see it (issue #1442).
-    let code = if stellar_ok && redis_ok {
-        StatusCode::OK
-    } else {
-        StatusCode::SERVICE_UNAVAILABLE
-    };
+    let status = if stellar_ok && redis_ok { "healthy" } else { "degraded" };
+    let code = if stellar_ok && redis_ok { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
 
     (
         code,
@@ -500,8 +538,6 @@ pub async fn health_check(State(state): State<AppState>) -> impl IntoResponse {
             status: status.to_string(),
             stellar_connected: stellar_ok,
             redis_connected: redis_ok,
-            circuit_state: state.stellar.circuit_state_label().to_string(),
-            circuit_failures: state.stellar.circuit_failures(),
         }),
     )
 }
@@ -553,9 +589,23 @@ pub fn compute_transfer_hash(req: &TransferRequest) -> String {
     hex::encode(hasher.finalize())
 }
 
-/// Validate that the provided date is a valid ISO 8601 calendar date (YYYY-MM-DD).
+/// Validate transfer date: accept RFC3339 timestamps or YYYY-MM-DD.
 fn is_valid_iso8601_date(date: &str) -> bool {
+    if chrono::DateTime::parse_from_rfc3339(date).is_ok() {
+        return true;
+    }
     NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok()
+}
+
+fn is_future_transfer_date(date: &str) -> bool {
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(date) {
+        return dt.with_timezone(&Utc) > Utc::now() + chrono::Duration::seconds(300);
+    }
+    if let Ok(d) = NaiveDate::parse_from_str(date, "%Y-%m-%d") {
+        let today = Utc::now().date_naive();
+        return d > today;
+    }
+    false
 }
 
 /// Audit-metadata fields must be short, non-empty and path-safe (issue #1438).
@@ -616,6 +666,14 @@ pub async fn record_transfer(
             StatusCode::BAD_REQUEST,
             Json(ValidationErrorResponse {
                 error: "transfer_date must be a valid ISO 8601 date".to_string(),
+            }),
+        ));
+    }
+    if is_future_transfer_date(&req.transfer_date) {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(ValidationErrorResponse {
+                error: "transfer_date must not be in the future".to_string(),
             }),
         ));
     }
@@ -747,6 +805,7 @@ pub async fn record_transfer(
         ));
     }
 
+    let _ = state.cache.delete(&format!("history:{}", normalized_hash)).await;
     // Emit an audit event for the transfer (CT-39).
     record_audit_event(
         &state,
@@ -849,16 +908,6 @@ pub async fn verify_document(
         }
     };
 
-    // Emit an audit event for the verification (CT-39).
-    record_audit_event(
-        &state,
-        "verify",
-        &normalized_hash,
-        "public",
-        serde_json::json!({ "verified": result.anchored }),
-    )
-    .await;
-
     // A caller-supplied transaction_id must match the anchored one (issue #1436).
     let tx_matches = match (&req.transaction_id, &result.transaction_id) {
         (Some(want), Some(got)) => want == got,
@@ -870,10 +919,6 @@ pub async fn verify_document(
         transaction_id: result.transaction_id,
         timestamp: result.timestamp,
         cached: false,
-        // Surface the on-chain revocation state (#1378): a caller must be able
-        // to tell "never submitted" (`revoked: false`) apart from "submitted
-        // then withdrawn" (`revoked: true`). Both come back `verified: false`,
-        // so without this the two are indistinguishable.
         revoked: Some(result.revoked),
         revoked_at: None,
     };
@@ -884,17 +929,6 @@ pub async fn verify_document(
             warn!("Failed to cache result for hash {}: {}", normalized_hash, e);
         }
     }
-
-    // Fire webhooks so integrators can react to a successful verification.
-    webhook::dispatch(
-        &state.webhook_urls,
-        state.webhook_secret.as_deref(),
-        "verify",
-        serde_json::json!({
-            "document_hash": normalized_hash,
-            "verified": result.anchored,
-        }),
-    );
 
     Json(response).into_response()
 }
@@ -923,45 +957,52 @@ pub async fn verify_document_history(
     }
 
     let cache_key = format!("history:{}", normalized_hash);
-    let mut transactions: Vec<TransactionRecord> = match state.cache.get(&cache_key).await {
-        Ok(Some(records)) => records,
-        Ok(None) => Vec::new(),
+    let cached_transactions: Option<Vec<TransactionRecord>> = match state.cache.get(&cache_key).await {
+        Ok(v) => v,
         Err(e) => {
             warn!("Failed to fetch history from cache: {}", e);
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
 
-    let cached = !transactions.is_empty();
-
-    if !cached {
-        // Cache miss: read the history from Horizon and cache it (issue #1435).
-        let account_id = match derive_account_id(&state.stellar_secret_key) {
-            Ok(id) => id,
-            Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-        };
-        match state.stellar.get_hash_history(&normalized_hash, &account_id).await {
-            Ok(entries) => {
-                transactions = entries
-                    .into_iter()
-                    .filter_map(|e| {
-                        let v = serde_json::json!({"op_type": "manage_data", "name": e.data_name, "value": e.data_value_base64});
-                        serde_json::from_value::<TransactionRecord>(v).ok()
-                    })
-                    .collect();
-                let _ = state.cache.set(&cache_key, &transactions, 300).await;
-            }
-            Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
-        }
+    if let Some(transactions) = cached_transactions {
+        let count = transactions.len();
+        return Json(HistoryResponse {
+            document_hash: normalized_hash,
+            transactions,
+            count,
+            cached: true,
+        })
+        .into_response();
     }
 
+    let account_id = match derive_account_id(&state.stellar_secret_key) {
+        Ok(id) => id,
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    let transactions = match state.stellar.get_hash_history(&normalized_hash, &account_id).await {
+        Ok(entries) => entries
+            .into_iter()
+            .map(|e| TransactionRecord {
+                transaction_id: e.transaction_hash,
+                timestamp: chrono::DateTime::parse_from_rfc3339(&e.created_at)
+                    .map(|dt| dt.timestamp())
+                    .unwrap_or_default(),
+                verified: true,
+            })
+            .collect::<Vec<_>>(),
+        Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
+    };
+
+    let ttl = if transactions.is_empty() { 60 } else { 300 };
+    let _ = state.cache.set(&cache_key, &transactions, ttl).await;
     let count = transactions.len();
 
     Json(HistoryResponse {
         document_hash: normalized_hash,
         transactions,
         count,
-        cached,
+        cached: false,
     })
     .into_response()
 }
@@ -1227,6 +1268,7 @@ pub async fn submit_document(
                 normalized_hash, result.ledger, result.tx_hash
             );
 
+            let _ = state.cache.delete(&format!("history:{}", normalized_hash)).await;
             // Emit an audit event for the submission (CT-39).
             record_audit_event(
                 &state,
@@ -1394,6 +1436,7 @@ pub async fn revoke_document(
                 normalized_hash, result.ledger, result.tx_hash
             );
 
+            let _ = state.cache.delete(&format!("history:{}", normalized_hash)).await;
             // Emit an audit event for the revocation (CT-39).
             record_audit_event(
                 &state,
