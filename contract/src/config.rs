@@ -3,9 +3,8 @@ use std::env;
 use thiserror::Error;
 use url::Url;
 
-use stellar_base::transaction::MIN_BASE_FEE;
-
 use crate::module::network::{network_from_env, validate_horizon_url};
+use crate::stellar::MIN_BASE_FEE;
 
 /// Deployment environment. Controls log output format: JSON in production,
 /// human-readable in development. Unrecognized values default to development.

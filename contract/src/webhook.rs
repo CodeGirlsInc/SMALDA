@@ -186,9 +186,9 @@ mod tests {
             WEBHOOK_TIMEOUT > Duration::ZERO,
             "an unbounded client is the bug this test exists to catch"
         );
-        assert_eq!(
-            WEBHOOK_CLIENT.get_timeout(),
-            Some(WEBHOOK_TIMEOUT),
+        // reqwest has no timeout getter, but its Debug output includes a set one.
+        assert!(
+            format!("{:?}", *WEBHOOK_CLIENT).contains("timeout"),
             "the shared client must actually carry the deadline, not just declare it"
         );
     }

@@ -12,14 +12,13 @@
 use std::sync::Arc;
 
 use axum_test::TestServer;
-use stellar_base::transaction::MIN_BASE_FEE;
 use stellar_doc_verifier::app;
 use stellar_doc_verifier::cache::{CacheBackend, InMemoryCache};
 use stellar_doc_verifier::handlers::transfer::compute_transfer_hash;
 use stellar_doc_verifier::hash_validator::HashValidator;
 use stellar_doc_verifier::metrics::MetricsRegistry;
 use stellar_doc_verifier::rate_limit::build_rate_limiter;
-use stellar_doc_verifier::stellar::StellarClient;
+use stellar_doc_verifier::stellar::{StellarClient, MIN_BASE_FEE};
 use stellar_doc_verifier::types::{AppState, TransferRecord, TransferRequest};
 
 const SECRET: &str = "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";

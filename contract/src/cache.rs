@@ -184,7 +184,7 @@ impl RedisCache {
         Fut: std::future::Future<Output = Result<T, RetryableError>>,
     {
         let policy = Self::op_policy();
-        let breaker = Arc::new(CircuitBreaker::with_defaults());
+        let breaker = CircuitBreaker::with_defaults();
 
         with_retry_and_cb(&breaker, &policy, op)
             .await
@@ -560,7 +560,7 @@ mod tests {
         // it should say how many attempts were made and name the URL, so an
         // operator can tell "Redis is down" from "the URL is wrong".
         let result = RedisCache::new("redis://127.0.0.1:6390").await;
-        let err = result.expect_err("an unreachable Redis must not succeed");
+        let err = result.err().expect("an unreachable Redis must not succeed");
 
         let message = format!("{err:#}");
         assert!(

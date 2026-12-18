@@ -878,7 +878,8 @@ pub async fn get_transfer_history(
     State(state): State<AppState>,
     Path(document_hash): Path<String>,
 ) -> Result<Json<Vec<TransferRecord>>, StatusCode> {
-    let key = format!("transfer:{}", document_hash);
+    // Records are written under the normalized hash.
+    let key = format!("transfer:{}", HashValidator::normalize(&document_hash));
     match state.cache.get::<Vec<TransferRecord>>(&key).await {
         Ok(Some(history)) => Ok(Json(history)),
         Ok(None) => Ok(Json(Vec::new())),
