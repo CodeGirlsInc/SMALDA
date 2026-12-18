@@ -1,4 +1,4 @@
-﻿import { Injectable, Inject, NestMiddleware } from '@nestjs/common';
+import { Injectable, Inject, NestMiddleware } from '@nestjs/common';
 import { WINSTON_MODULE_PROVIDER } from 'nest-winston';
 import type { Logger } from 'winston';
 import { Request, Response, NextFunction } from 'express';
