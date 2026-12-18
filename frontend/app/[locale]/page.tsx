@@ -16,9 +16,11 @@ import Skeleton from "@/components/Skeleton";
 type DocumentStatus =
   | "pending"
   | "analyzing"
+  | "analyzed"
   | "verified"
   | "flagged"
-  | "rejected";
+  | "rejected"
+  | "revoked";
 
 interface DocumentSummary {
   id: string;
@@ -40,17 +42,21 @@ interface PaginatedDocuments {
 const STATUS_ORDER: DocumentStatus[] = [
   "pending",
   "analyzing",
+  "analyzed",
   "verified",
   "flagged",
   "rejected",
+  "revoked",
 ];
 
 const STATUS_BAR_COLOR: Record<DocumentStatus, string> = {
   pending: "bg-yellow-400",
   analyzing: "bg-blue-500",
+  analyzed: "bg-teal-500",
   verified: "bg-green-500",
   flagged: "bg-red-500",
   rejected: "bg-gray-400",
+  revoked: "bg-gray-600",
 };
 
 // ---------------------------------------------------------------------------
@@ -70,7 +76,10 @@ function statusBadgeClass(status: DocumentStatus): string {
     case "flagged":
       return `${base} bg-red-100 text-red-800`;
     case "rejected":
+    case "revoked":
       return `${base} bg-gray-200 text-gray-700`;
+    case "analyzed":
+      return `${base} bg-teal-100 text-teal-800`;
     case "analyzing":
       return `${base} bg-blue-100 text-blue-800`;
     default:

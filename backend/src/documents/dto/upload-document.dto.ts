@@ -1,5 +1,13 @@
-import { Transform } from 'class-transformer';
-import { IsOptional, IsString, IsNumber, MaxLength } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import {
+  IsNumber,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
 
 export const MAX_DOCUMENT_TITLE_LENGTH = 255;
 

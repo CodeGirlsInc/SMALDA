@@ -22,9 +22,11 @@ export type DocumentUploadInput = z.infer<typeof documentUploadSchema>;
 export const documentStatusSchema = z.enum([
   "pending",
   "analyzing",
+  "analyzed",
   "verified",
   "flagged",
   "rejected",
+  "revoked",
 ]);
 export type DocumentStatus = z.infer<typeof documentStatusSchema>;
 

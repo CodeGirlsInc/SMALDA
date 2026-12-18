@@ -10,9 +10,11 @@ import { apiUrl } from "@/lib/api-config";
 type DocumentStatus =
   | "pending"
   | "analyzing"
+  | "analyzed"
   | "verified"
   | "flagged"
-  | "rejected";
+  | "rejected"
+  | "revoked";
 type StatusFilter = "all" | DocumentStatus;
 
 interface DocumentItem {
@@ -39,17 +41,21 @@ const MAX_DOCUMENT_PAGE = 10000;
 const DOCUMENT_STATUSES: DocumentStatus[] = [
   "pending",
   "analyzing",
+  "analyzed",
   "verified",
   "flagged",
   "rejected",
+  "revoked",
 ];
 
 const STATUS_BADGE_CLASSES: Record<DocumentStatus, string> = {
   pending: "bg-yellow-500/10 text-yellow-400 border-yellow-500/30",
   analyzing: "bg-blue-500/10 text-blue-400 border-blue-500/30",
+  analyzed: "bg-teal-500/10 text-teal-400 border-teal-500/30",
   verified: "bg-green-500/10 text-green-400 border-green-500/30",
   flagged: "bg-orange-500/10 text-orange-400 border-orange-500/30",
   rejected: "bg-red-500/10 text-red-400 border-red-500/30",
+  revoked: "bg-gray-500/10 text-gray-400 border-gray-500/30",
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {

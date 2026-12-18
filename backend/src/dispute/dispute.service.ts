@@ -217,8 +217,8 @@ export class DisputeService {
 
     await this.notify(
       dispute.filedBy,
-      `Dispute ${newStatus}`,
-      `Your dispute for document ${dispute.documentId} is now ${newStatus}.`,
+      'Dispute reassigned',
+      `Your dispute for document ${dispute.documentId} was reassigned to reviewer ${dto.newReviewerId}.`,
       dispute.documentId,
     );
 
