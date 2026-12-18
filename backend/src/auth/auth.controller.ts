@@ -9,6 +9,7 @@
   Patch,
   Post,
   Query,
+  QueryParam,
   Req,
   Res,
   UseGuards,
@@ -18,6 +19,7 @@
 import { ConfigService } from '@nestjs/config';
 import { AuthGuard } from '@nestjs/passport';
 import { Request, Response } from 'express';
+import { QueryParam } from '@nestjs/common';
 import { Profile as GoogleProfile } from 'passport-google-oauth20';
 import { Profile as GithubProfile } from 'passport-github2';
 
@@ -62,13 +64,20 @@ export class AuthController {
     @Body() dto: RegisterAuthDto,
     @Res({ passthrough: true }) response?: Response,
     @Req() request?: Request,
+    @QueryParam('token_delivery') tokenDelivery?: 'body',
   ) {
     this.assertTrustedBrowserRequest(request);
     const tokens = await this.authService.register(
       dto,
       this.getSessionContext(request),
     );
-    setAuthCookies(response, tokens, this.configService);
+    const isBrowser = typeof tokenDelivery === 'undefined'
+      ? request?.headers['sec-fetch-site'] !== 'cross-site'
+      : tokenDelivery !== 'body';
+    if (isBrowser) {
+      setAuthCookies(response, tokens, this.configService);
+      return { authenticated: true, user: tokens.user };
+    }
     return tokens;
   }
 
@@ -78,6 +87,7 @@ export class AuthController {
     @Body() dto: LoginAuthDto,
     @Res({ passthrough: true }) response?: Response,
     @Req() request?: Request,
+    @QueryParam('token_delivery') tokenDelivery?: 'body',
   ) {
     this.assertTrustedBrowserRequest(request);
     const result = await this.authService.login(
@@ -85,8 +95,14 @@ export class AuthController {
       this.getSessionContext(request),
     );
 
-    if ('access_token' in result) {
-      setAuthCookies(response, result, this.configService);
+    const isBrowser = typeof tokenDelivery === 'undefined'
+      ? request?.headers['sec-fetch-site'] !== 'cross-site'
+      : tokenDelivery !== 'body';
+    if (isBrowser) {
+      if ('access_token' in result) {
+        setAuthCookies(response, result, this.configService);
+      }
+      return { authenticated: true, user: result.user };
     }
     return result;
   }
@@ -96,6 +112,7 @@ export class AuthController {
     @Body() dto: RefreshAuthDto,
     @Req() request: Request,
     @Res({ passthrough: true }) response?: Response,
+    @QueryParam('token_delivery') tokenDelivery?: 'body',
   ) {
     this.assertTrustedBrowserRequest(request);
     const cookieRefreshToken = getCookieValue(
@@ -108,7 +125,13 @@ export class AuthController {
       },
       this.getSessionContext(request),
     );
-    setAuthCookies(response, tokens, this.configService);
+    const isBrowser = typeof tokenDelivery === 'undefined'
+      ? request?.headers['sec-fetch-site'] !== 'cross-site'
+      : tokenDelivery !== 'body';
+    if (isBrowser) {
+      setAuthCookies(response, tokens, this.configService);
+      return { authenticated: true };
+    }
     return tokens;
   }
 
@@ -221,6 +244,7 @@ export class AuthController {
     @Body() dto: TwoFactorChallengeDto,
     @Req() request: Request,
     @Res({ passthrough: true }) response?: Response,
+    @QueryParam('token_delivery') tokenDelivery?: 'body',
   ) {
     this.assertTrustedBrowserRequest(request);
     const tokens = await this.authService.completeTwoFactorLogin(
@@ -228,7 +252,13 @@ export class AuthController {
       dto.code,
       this.getSessionContext(request),
     );
-    setAuthCookies(response, tokens, this.configService);
+    const isBrowser = typeof tokenDelivery === 'undefined'
+      ? request?.headers['sec-fetch-site'] !== 'cross-site'
+      : tokenDelivery !== 'body';
+    if (isBrowser) {
+      setAuthCookies(response, tokens, this.configService);
+      return { authenticated: true };
+    }
     return tokens;
   }
 

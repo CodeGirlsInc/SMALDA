@@ -142,7 +142,8 @@ export class DocumentProcessor implements OnModuleDestroy {
     if (result.score >= getRiskThresholds().medium) {
       newStatus = DocumentStatus.FLAGGED;
     } else {
-      newStatus = DocumentStatus.VERIFIED;
+      // Only mark as ANALYZED/LOW_RISK - VERIFIED requires Stellar anchoring
+      newStatus = DocumentStatus.ANALYZED;
     }
 
     await this.documentsService.updateStatus(documentId, newStatus);
