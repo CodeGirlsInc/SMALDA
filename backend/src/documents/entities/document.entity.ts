@@ -21,6 +21,12 @@ export enum DocumentStatus {
   FAILED_ANALYSIS = 'failed_analysis',
 }
 
+/** Analysis must have finished before a document can be anchored (#1755). */
+export const ANCHORABLE_STATUSES: DocumentStatus[] = [
+  DocumentStatus.ANALYZED,
+  DocumentStatus.FLAGGED,
+];
+
 @Entity('documents')
 @Index('IDX_DOCUMENT_FILE_HASH', ['ownerId', 'fileHash'], { unique: true })
 @Index('IDX_DOCUMENT_COORDINATES', ['latitude', 'longitude'])

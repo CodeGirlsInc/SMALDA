@@ -30,7 +30,7 @@ import * as multer from 'multer';
 import { DocumentsService } from './documents.service';
 import { DocumentExportService } from './document-export.service';
 import { DocumentFiltersDto } from './dto/document-filters.dto';
-import { DocumentStatus, Document } from './entities/document.entity';
+import { ANCHORABLE_STATUSES, DocumentStatus, Document } from './entities/document.entity';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { User, UserRole } from '../users/entities/user.entity';
 import { QueueService } from '../queue/queue.service';
@@ -310,6 +310,11 @@ export class DocumentsController {
 
     if (document.status === DocumentStatus.VERIFIED) {
       throw new ConflictException('Document has already been verified');
+    }
+    if (!ANCHORABLE_STATUSES.includes(document.status)) {
+      throw new ConflictException(
+        `A document with status "${document.status}" cannot be verified`,
+      );
     }
 
     await this.queueService.enqueueAnchor(document.id, (req as any).requestId);
