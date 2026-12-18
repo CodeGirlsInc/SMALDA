@@ -57,7 +57,7 @@ pub fn app(state: AppState) -> Router {
                 .route(
                     "/submit",
                     post(submit_document)
-                        .layer(axum::middleware::from_fn_with_state(
+                        .layer::<_, std::convert::Infallible>(axum::middleware::from_fn_with_state(
                             state.clone(),
                             require_write_auth,
                         ))
@@ -66,7 +66,7 @@ pub fn app(state: AppState) -> Router {
                 .route(
                     "/revoke",
                     post(revoke_document)
-                        .layer(axum::middleware::from_fn_with_state(
+                        .layer::<_, std::convert::Infallible>(axum::middleware::from_fn_with_state(
                             state.clone(),
                             require_write_auth,
                         ))
@@ -75,7 +75,7 @@ pub fn app(state: AppState) -> Router {
                 .route(
                     "/transfer",
                     post(record_transfer)
-                        .layer(axum::middleware::from_fn_with_state(
+                        .layer::<_, std::convert::Infallible>(axum::middleware::from_fn_with_state(
                             state.clone(),
                             require_write_auth,
                         ))
@@ -104,7 +104,7 @@ pub fn app(state: AppState) -> Router {
         .route(
             "/submit",
             post(submit_document)
-                .layer(axum::middleware::from_fn_with_state(
+                .layer::<_, std::convert::Infallible>(axum::middleware::from_fn_with_state(
                     state.clone(),
                     require_write_auth,
                 ))
@@ -113,7 +113,7 @@ pub fn app(state: AppState) -> Router {
         .route(
             "/revoke",
             post(revoke_document)
-                .layer(axum::middleware::from_fn_with_state(
+                .layer::<_, std::convert::Infallible>(axum::middleware::from_fn_with_state(
                     state.clone(),
                     require_write_auth,
                 ))
@@ -122,7 +122,7 @@ pub fn app(state: AppState) -> Router {
         .route(
             "/transfer",
             post(record_transfer)
-                .layer(axum::middleware::from_fn_with_state(
+                .layer::<_, std::convert::Infallible>(axum::middleware::from_fn_with_state(
                     state.clone(),
                     require_write_auth,
                 ))

@@ -1427,7 +1427,7 @@ mod tests {
             .status(status_of(503))
             .body(Vec::new())
             .unwrap();
-        last.store(resp);
+        last.store(resp.into());
 
         assert!(last.take().is_some());
         assert!(
@@ -1445,7 +1445,7 @@ mod tests {
             .status(status_of(429))
             .body("rate limited".to_string())
             .unwrap();
-        last.store(resp);
+        last.store(resp.into());
 
         let outcome: Result<reqwest::Response, RetryableError> =
             Err(RetryableError::Retryable("budget exhausted".into()));
