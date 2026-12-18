@@ -13,9 +13,7 @@ import { RefreshSession } from './entities/refresh-session.entity';
 import { UsersModule } from '../users/users.module';
 import { ActivityTrackerModule } from '../activity-tracker/activity-tracker.module';
 import { JwtStrategy } from './strategies/jwt.strategy';
-import { GoogleStrategy } from './strategies/google.strategy';
-import { GithubStrategy } from './strategies/github.strategy';
-import { MailService } from '../mail/mail.service';
+import { oauthStrategyProviders } from './oauth-strategy.providers';
 
 @Module({
   imports: [
@@ -42,9 +40,7 @@ import { MailService } from '../mail/mail.service';
     TokenRevocationService,
     TwoFactorService,
     JwtStrategy,
-    GoogleStrategy,
-    GithubStrategy,
-    MailService,
+    ...oauthStrategyProviders,
   ],
   exports: [AuthService, JwtModule, PassportModule],
 })

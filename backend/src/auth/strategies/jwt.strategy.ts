@@ -37,7 +37,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException('Invalid token type');
     }
 
-    if (await this.authService.isTokenBlacklisted(tokenPayload.jti)) {
+    if (
+      await this.authService.isTokenBlacklisted(tokenPayload.jti, {
+        userId: tokenPayload.sub,
+        issuedAt: tokenPayload.iat,
+      })
+    ) {
       throw new UnauthorizedException('Token has been revoked');
     }
 

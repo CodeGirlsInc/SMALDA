@@ -31,7 +31,7 @@ function getCookieOptions(configService: ConfigService): AuthCookieOptions {
   };
 }
 
-function durationMilliseconds(
+export function durationMilliseconds(
   value: string | undefined,
   fallbackSeconds: number,
 ): number {

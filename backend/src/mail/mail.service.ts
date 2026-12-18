@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import nodemailer, { SendMailOptions, Transporter } from 'nodemailer';
+import { getFrontendUrl } from '../common/cors.config';
 import { UsersService } from '../users/users.service';
 
 @Injectable()
@@ -64,8 +65,7 @@ export class MailService {
   }
 
   async sendVerificationEmail(to: string, token: string): Promise<void> {
-    const frontendUrl = this.configService.get<string>('FRONTEND_URL') || 'http://localhost:3000';
-    const verificationUrl = `${frontendUrl}/verify-email?token=${encodeURIComponent(token)}`;
+    const verificationUrl = this.frontendLink('/verify-email', token);
 
     await this.sendMail({
       to,
@@ -77,6 +77,26 @@ export class MailService {
         <p>If you did not request this change, please ignore this email.</p>
       `,
     });
+  }
+
+  async sendPasswordReset(to: string, token: string): Promise<void> {
+    const resetUrl = this.frontendLink('/reset-password', token);
+
+    await this.sendMail({
+      to,
+      subject: 'Reset your password',
+      text: `Use the following link to reset your password. It expires in 30 minutes and works once:\n\n${resetUrl}\n\nIf you did not request this, please ignore this email.`,
+      html: `
+        <p>Use the link below to reset your password. It expires in 30 minutes and works once:</p>
+        <p><a href="${resetUrl}">Reset password</a></p>
+        <p>If you did not request this, please ignore this email.</p>
+      `,
+    });
+  }
+
+  private frontendLink(path: string, token: string): string {
+    const base = getFrontendUrl(this.configService).replace(/\/+$/, '');
+    return `${base}${path}?token=${encodeURIComponent(token)}`;
   }
 
   async sendWelcome(to: string, name: string): Promise<void> {

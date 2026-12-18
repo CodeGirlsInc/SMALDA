@@ -10,7 +10,10 @@ import { Worker } from 'bullmq';
 
 import { DocumentsService } from '../documents/documents.service';
 import { DocumentsGateway } from '../documents/documents.gateway';
-import { DocumentStatus } from '../documents/entities/document.entity';
+import {
+  ANCHORABLE_STATUSES,
+  DocumentStatus,
+} from '../documents/entities/document.entity';
 import { VerificationService } from '../verification/verification.service';
 import { VerificationStatus } from '../verification/entities/verification-record.entity';
 import { RiskAssessmentService } from '../risk-assessment/risk-assessment.service';
@@ -26,10 +29,19 @@ import {
   runWithCorrelationId,
 } from '../common/correlation/correlation-id.storage';
 
+/** Statuses analysis may update; a revoked or verified document keeps its own. */
+const ANALYZABLE_STATUSES: DocumentStatus[] = [
+  DocumentStatus.PENDING,
+  DocumentStatus.ANALYZING,
+  DocumentStatus.ANALYZED,
+  DocumentStatus.FLAGGED,
+  DocumentStatus.FAILED_ANALYSIS,
+];
+
 @Injectable()
 export class DocumentProcessor implements OnModuleDestroy {
   private readonly logger = new Logger(DocumentProcessor.name);
-  private readonly worker: Worker;
+  private readonly worker: Worker | undefined;
 
   constructor(
     private readonly queueService: QueueService,
@@ -43,6 +55,13 @@ export class DocumentProcessor implements OnModuleDestroy {
     private readonly metricsService: MetricsService,
     @Optional() private readonly notificationsService?: NotificationsService,
   ) {
+    // Read here, not at import time, so values from .env are already loaded.
+    if (process.env.QUEUE_WORKER_ENABLED === 'false') {
+      this.logger.log('Document worker disabled via QUEUE_WORKER_ENABLED env var');
+      this.worker = undefined;
+      return;
+    }
+
     const connection = this.queueService.getConnectionOptions();
     this.worker = new Worker(
       this.queueService.queueName,
@@ -122,6 +141,14 @@ export class DocumentProcessor implements OnModuleDestroy {
       return;
     }
 
+    // Only process documents that are in analyzable states
+    if (!ANALYZABLE_STATUSES.includes(document.status)) {
+      this.logger.warn(
+        `Document ${documentId} status "${document.status}" cannot be re-analyzed. Allowed statuses: ${ANALYZABLE_STATUSES.join(', ')}`,
+      );
+      return;
+    }
+
     const prevStatus = document.status;
 
     if (prevStatus === DocumentStatus.PENDING) {
@@ -142,7 +169,17 @@ export class DocumentProcessor implements OnModuleDestroy {
     if (result.score >= getRiskThresholds().medium) {
       newStatus = DocumentStatus.FLAGGED;
     } else {
-      newStatus = DocumentStatus.VERIFIED;
+      // VERIFIED requires a confirmed Stellar anchor (see handleAnchor).
+      newStatus = DocumentStatus.ANALYZED;
+    }
+
+    // The document may have been revoked while the analysis was running.
+    const current = await this.documentsService.findById(documentId);
+    if (!current || !ANALYZABLE_STATUSES.includes(current.status)) {
+      this.logger.warn(
+        `Document ${documentId} changed state during analysis; leaving its status as is`,
+      );
+      return;
     }
 
     await this.documentsService.updateStatus(documentId, newStatus);
@@ -170,37 +207,58 @@ export class DocumentProcessor implements OnModuleDestroy {
       return;
     }
 
-    const { txHash, ledger } = await this.stellarService.anchorHash(
-      document.fileHash,
-    );
-
-    const isAnchored = await this.stellarService.verifyHash(document.fileHash);
-    if (!isAnchored) {
-      this.logger.error(
-        `Document ${documentId} hash not found on Stellar after anchoring`,
+    // The document may have been revoked while the job was queued.
+    if (!ANCHORABLE_STATUSES.includes(document.status)) {
+      this.logger.warn(
+        `Document ${documentId} status "${document.status}" cannot be anchored. Allowed statuses: ${ANCHORABLE_STATUSES.join(', ')}`,
       );
-      await this.verificationService.create({
-        documentId,
-        stellarTxHash: txHash,
-        stellarLedger: ledger,
-        anchoredAt: new Date(),
-        status: VerificationStatus.FAILED,
-      });
-      this.metricsService.incVerificationsTotal();
       return;
     }
 
-    await this.verificationService.create({
-      documentId,
-      stellarTxHash: txHash,
-      stellarLedger: ledger,
-      anchoredAt: new Date(),
-      status: VerificationStatus.CONFIRMED,
-    });
+    let record =
+      await this.verificationService.findLatestByDocument(documentId);
 
-    this.metricsService.incVerificationsTotal();
+    if (record?.status !== VerificationStatus.CONFIRMED) {
+      // A PENDING record means an earlier attempt already submitted the
+      // transaction, so a retry must not submit (and pay for) another one.
+      if (record?.status !== VerificationStatus.PENDING) {
+        const { txHash, ledger } = await this.stellarService.anchorHash(
+          document.fileHash,
+        );
+        record = await this.verificationService.create({
+          documentId,
+          stellarTxHash: txHash,
+          stellarLedger: ledger,
+          anchoredAt: new Date(),
+          status: VerificationStatus.PENDING,
+        });
+      }
 
-    const prevStatus = document.status;
+      const isAnchored = await this.stellarService.verifyHash(
+        document.fileHash,
+      );
+      await this.verificationService.updateStatus(
+        record.id,
+        isAnchored ? VerificationStatus.CONFIRMED : VerificationStatus.FAILED,
+      );
+      this.metricsService.incVerificationsTotal();
+
+      if (!isAnchored) {
+        this.logger.error(
+          `Document ${documentId} hash not found on Stellar after anchoring`,
+        );
+        return;
+      }
+    }
+
+    const current = await this.documentsService.findById(documentId);
+    if (!current || !ANCHORABLE_STATUSES.includes(current.status)) {
+      this.logger.warn(
+        `Document ${documentId} changed state while being anchored; leaving its status as is`,
+      );
+      return;
+    }
+
     await this.documentsService.updateStatus(
       documentId,
       DocumentStatus.VERIFIED,
@@ -209,17 +267,19 @@ export class DocumentProcessor implements OnModuleDestroy {
     this.documentsGateway.notifyStatusChanged(
       documentId,
       DocumentStatus.VERIFIED,
-      prevStatus,
+      current.status,
     );
     await this.notify(
       document.ownerId,
       NotificationType.VERIFICATION_COMPLETE,
       'Document verification complete',
-      `Your document was verified on Stellar (ledger ${ledger}).`,
+      `Your document was verified on Stellar (ledger ${record.stellarLedger}).`,
       documentId,
     );
 
-    this.logger.log(`Document ${documentId} verified on ledger ${ledger}`);
+    this.logger.log(
+      `Document ${documentId} verified on ledger ${record.stellarLedger}`,
+    );
   }
 
   private async notify(
@@ -239,6 +299,7 @@ export class DocumentProcessor implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
+    if (!this.worker) return;
     await this.worker?.close();
   }
 }
