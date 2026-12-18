@@ -1,5 +1,6 @@
 import { createLogger, transports } from 'winston';
-import { buildWinstonOptions } from './logger.config';
+import { WinstonModule } from 'nest-winston';
+import { buildWinstonModule, buildWinstonOptions } from './logger.config';
 import { runWithCorrelationId } from './correlation/correlation-id.storage';
 
 describe('buildWinstonOptions', () => {
@@ -80,5 +81,63 @@ describe('buildWinstonOptions', () => {
 
     const line = lastLogLine();
     expect(line.stellar_secret_key).toBe('[REDACTED]');
+  });
+});
+
+describe('buildWinstonModule (#1727)', () => {
+  let forRootSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    forRootSpy = jest.spyOn(WinstonModule, 'forRoot');
+  });
+
+  afterEach(() => {
+    forRootSpy.mockRestore();
+  });
+
+  function optionsPassedToForRoot(): Record<string, any> {
+    buildWinstonModule();
+    expect(forRootSpy).toHaveBeenCalledTimes(1);
+    return forRootSpy.mock.calls[0][0];
+  }
+
+  it('passes WinstonModule.forRoot an options object, not the factory function', () => {
+    const options = optionsPassedToForRoot();
+    expect(typeof options).toBe('object');
+    expect(options).not.toBe(buildWinstonOptions);
+    expect(options).toEqual(
+      expect.objectContaining({
+        level: expect.any(String),
+        format: expect.anything(),
+        transports: expect.any(Array),
+      }),
+    );
+  });
+
+  it('gives the injected logger the same level as the bootstrap logger', () => {
+    const bootstrap = buildWinstonOptions();
+    expect(optionsPassedToForRoot().level).toBe(bootstrap.level);
+  });
+
+  it('gives the injected logger the same format and transport types as the bootstrap logger', () => {
+    const bootstrap = buildWinstonOptions();
+    const injected = optionsPassedToForRoot();
+    expect(injected.format).toBe(bootstrap.format);
+    expect(injected.transports).toHaveLength(1);
+    expect(injected.transports[0]).toBeInstanceOf(transports.Console);
+    expect(injected.transports.map((t: object) => t.constructor)).toEqual(
+      (bootstrap.transports as object[]).map((t) => t.constructor),
+    );
+  });
+
+  it('honours LOG_LEVEL in the options it passes', () => {
+    const previous = process.env.LOG_LEVEL;
+    process.env.LOG_LEVEL = 'warn';
+    try {
+      expect(optionsPassedToForRoot().level).toBe('warn');
+    } finally {
+      if (previous === undefined) delete process.env.LOG_LEVEL;
+      else process.env.LOG_LEVEL = previous;
+    }
   });
 });
