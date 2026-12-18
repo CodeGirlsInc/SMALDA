@@ -242,9 +242,11 @@
     "status": {
       "pending": "Pendiente",
       "analyzing": "Analizando",
+      "analyzed": "Analizado",
       "verified": "Verificado",
       "flagged": "Marcado",
-      "rejected": "Rechazado"
+      "rejected": "Rechazado",
+      "revoked": "Revocado"
     },
     "table": {
       "name": "Nombre del documento",

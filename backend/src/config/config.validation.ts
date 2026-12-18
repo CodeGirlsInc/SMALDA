@@ -88,6 +88,7 @@ export const ConfigValidationSchema = Joi.object({
   REDIS_HOST: Joi.string().default('localhost'),
   REDIS_PORT: Joi.number().positive().default(6379),
   REDIS_PASSWORD: Joi.string().allow('').optional(),
+  QUEUE_WORKER_ENABLED: Joi.boolean().default(true),
 
   // ── Stellar ────────────────────────────────────────────────────────────────
   // Defaults to testnet in development; must be explicitly set to "public"
