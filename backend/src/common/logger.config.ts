@@ -1,4 +1,5 @@
-﻿import { WinstonModuleOptions } from 'nest-winston';
+﻿import { DynamicModule } from '@nestjs/common';
+import { WinstonModule, WinstonModuleOptions } from 'nest-winston';
 import { format, transports } from 'winston';
 import { TransformableInfo } from 'logform';
 
@@ -100,4 +101,14 @@ export function buildWinstonOptions(level?: string): WinstonModuleOptions {
     format: baseFormat,
     transports: [new transports.Console()],
   };
+}
+
+/**
+ * #1727: the module that provides WINSTON_MODULE_PROVIDER. It must be given the
+ * options object (the result of buildWinstonOptions()), not the factory itself,
+ * so the injected logger has the same level, format and transports as the
+ * bootstrap logger that main.ts creates from buildWinstonOptions().
+ */
+export function buildWinstonModule(): DynamicModule {
+  return WinstonModule.forRoot(buildWinstonOptions());
 }
