@@ -1,8 +1,8 @@
 //! HTTP route composition for the verifier service.
 //!
-//! This module maps URL paths and HTTP methods to handlers. Handler behavior,
-//! shared state, and service-level metrics are defined in `lib.rs` and
-//! `metrics.rs`. Liveness and readiness probes (`/v1/health/live`,
+//! This module maps URL paths and HTTP methods to handlers. Handler behavior
+//! lives in `handlers/`, shared state in `lib.rs`, and service-level metrics
+//! in `metrics.rs`. Liveness and readiness probes (`/v1/health/live`,
 //! `/v1/health/ready`) live in `health.rs`.
 //! `/v1` is the canonical API prefix; unprefixed routes remain compatibility
 //! aliases for existing clients.
