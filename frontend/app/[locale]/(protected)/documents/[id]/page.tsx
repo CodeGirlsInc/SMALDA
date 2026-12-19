@@ -44,6 +44,10 @@ interface DocumentDetail {
   longitude: number | null;
 }
 
+type DocumentDetailResponse = Omit<DocumentDetail, "status"> & {
+  status: string;
+};
+
 interface RiskFlag {
   name: string;
   weight: number;
@@ -318,7 +322,7 @@ export default function DocumentDetailPage() {
     try {
       const path = `/documents/${encodeURIComponent(docId)}`;
       const [docData, riskData] = await Promise.all([
-        request<DocumentDetail>(apiUrl(path)),
+        request<DocumentDetailResponse>(apiUrl(path)),
         // Risk data is optional; a missing endpoint must not fail the page.
         request<RiskData>(riskUrl(path, locale)).catch(() => null),
       ]);
