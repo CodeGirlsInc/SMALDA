@@ -45,6 +45,15 @@ pub struct StellarClient {
     /// that pin sits in. Until that is sorted, the configurable base fee is the
     /// available lever, and it covers the same fee-spike failure.
     base_fee: u32,
+    /// Serialises load-sequence-sign-submit for the anchor account.
+    ///
+    /// `anchor_hash`, `anchor_transfer` and `anchor_revocation` all submit
+    /// from the same source account. Two concurrent calls that each load the
+    /// account, read its current sequence number and build `sequence + 1`
+    /// race: both pick the same number, and one submission is rejected with
+    /// `tx_bad_seq` (issue #1827). Holding this lock across load-sign-submit
+    /// makes those three calls effectively one at a time per client.
+    submit_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
@@ -294,6 +303,7 @@ impl StellarClient {
             circuit_breaker: CircuitBreaker::with_defaults(),
             retry_policy: RetryPolicy::default(),
             base_fee: MIN_BASE_FEE,
+            submit_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -370,6 +380,7 @@ impl StellarClient {
             circuit_breaker,
             retry_policy,
             base_fee: MIN_BASE_FEE,
+            submit_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -683,6 +694,11 @@ impl StellarClient {
             public_key
         );
 
+        // Hold the account lock across load-sequence-sign-submit so a
+        // concurrent anchor_hash/anchor_transfer/anchor_revocation call never
+        // reads the same sequence number and collides with tx_bad_seq (#1827).
+        let _submit_guard = self.submit_lock.lock().await;
+
         let account_url = format!("{}/accounts/{}", self.horizon_url, public_key);
         let acct_resp = self
             .http_client
@@ -795,6 +811,9 @@ impl StellarClient {
             public_key
         );
 
+        // See the matching comment in `anchor_transfer` (#1827).
+        let _submit_guard = self.submit_lock.lock().await;
+
         let account_url = format!("{}/accounts/{}", self.horizon_url, public_key);
         let acct_resp = self
             .http_client
@@ -901,6 +920,9 @@ impl StellarClient {
             &hash[..hash.len().min(16)],
             public_key
         );
+
+        // See the matching comment in `anchor_transfer` (#1827).
+        let _submit_guard = self.submit_lock.lock().await;
 
         let account_url = format!("{}/accounts/{}", self.horizon_url, public_key);
         let acct_resp = self

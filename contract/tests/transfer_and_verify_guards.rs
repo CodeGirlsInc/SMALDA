@@ -48,6 +48,7 @@ async fn seed_anchor(state: &AppState) {
         transaction_id: Some("tx1".to_string()),
         anchored_at: Some(1),
         error: None,
+        already_anchored: None,
     };
     state
         .cache

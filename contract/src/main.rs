@@ -15,7 +15,7 @@ use stellar_doc_verifier::stellar::StellarClient;
 use stellar_doc_verifier::*;
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
-use tracing::{info, warn};
+use tracing::info;
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
@@ -117,27 +117,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .with_graceful_shutdown(shutdown_signal(notify.clone()));
 
-    tokio::select! {
-        result = server => {
-            match result {
-                Ok(()) => info!("All connections drained; shutdown complete"),
-                Err(e) => warn!("Server error during shutdown: {}", e),
-            }
-        }
-        _ = async {
-            notify.notified().await;
-            info!(
-                "Shutdown signal received; draining in-flight requests (timeout: {}s)",
-                config.shutdown_timeout_secs
-            );
-            tokio::time::sleep(shutdown_timeout).await;
-        } => {
-            warn!(
-                "Graceful shutdown timeout of {}s exceeded; forcing remaining connections closed",
-                config.shutdown_timeout_secs
-            );
-        }
-    }
+    serve_with_shutdown_timeout(server, notify, shutdown_timeout).await;
 
     info!("Closing cache connection");
     cache.close().await;

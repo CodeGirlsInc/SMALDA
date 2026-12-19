@@ -332,6 +332,10 @@ pub struct SubmitResponse {
     pub transaction_id: Option<String>,
     pub anchored_at: Option<i64>,
     pub error: Option<String>,
+    /// Set when this response was served from an existing on-chain anchor
+    /// (cache miss, chain hit) rather than a fresh Stellar submission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub already_anchored: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
@@ -539,6 +543,45 @@ pub fn app(state: AppState) -> Router {
     routes::app(state)
 }
 
+/// Races a running server against the shutdown-timeout countdown that starts
+/// once `shutdown_notify` fires, logging which side won.
+///
+/// `main.rs` builds `axum::serve(listener, make_service).with_graceful_shutdown(..)`
+/// and passes the resulting future here as `server`, together with the same
+/// `Arc<Notify>` used to trigger that graceful shutdown. Previously this race
+/// was inlined in `main.rs` and `tests/graceful_shutdown.rs` re-implemented an
+/// equivalent race against a toy router, so a regression here went unnoticed
+/// by the tests (issue #1829). Both now call this one function.
+pub async fn serve_with_shutdown_timeout<F>(
+    server: F,
+    shutdown_notify: std::sync::Arc<tokio::sync::Notify>,
+    shutdown_timeout: std::time::Duration,
+) where
+    F: std::future::Future<Output = std::io::Result<()>>,
+{
+    tokio::select! {
+        result = server => {
+            match result {
+                Ok(()) => info!("All connections drained; shutdown complete"),
+                Err(e) => warn!("Server error during shutdown: {}", e),
+            }
+        }
+        _ = async {
+            shutdown_notify.notified().await;
+            info!(
+                "Shutdown signal received; draining in-flight requests (timeout: {:?})",
+                shutdown_timeout
+            );
+            tokio::time::sleep(shutdown_timeout).await;
+        } => {
+            warn!(
+                "Graceful shutdown timeout of {:?} exceeded; forcing remaining connections closed",
+                shutdown_timeout
+            );
+        }
+    }
+}
+
 static HEALTH_CACHE: once_cell::sync::Lazy<std::sync::Mutex<Option<(std::time::Instant, bool, bool)>>> =
     once_cell::sync::Lazy::new(|| std::sync::Mutex::new(None));
 const HEALTH_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(5);
@@ -595,6 +638,19 @@ pub async fn metrics_handler(State(state): State<AppState>) -> impl IntoResponse
         )],
         state.metrics.render(),
     )
+}
+
+/// Hashes with a `/submit` currently in flight within this process.
+///
+/// `submit_document`'s cache-based idempotency check only rejects a second
+/// submit once the first one has finished and cached its result. Two
+/// concurrent submits of the *same* hash both see a cache miss and would
+/// otherwise both anchor it on chain (issue #1828). This single-process
+/// in-flight set lets the second one wait for the first instead.
+fn submit_inflight() -> &'static tokio::sync::Mutex<std::collections::HashSet<String>> {
+    static INFLIGHT: std::sync::OnceLock<tokio::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    INFLIGHT.get_or_init(|| tokio::sync::Mutex::new(std::collections::HashSet::new()))
 }
 
 /// Whether `hash` has been anchored, and if so the anchoring transaction id.
@@ -1271,6 +1327,63 @@ pub async fn submit_document(
         }
     }
 
+    // The cache entry above may be missing (eviction, flush, a new Redis)
+    // for a hash that is already anchored on chain. Check the chain before
+    // paying another fee and emitting another submit event/webhook for a
+    // document that is already anchored (issue #1826).
+    if let Ok(account) = state.anchor_account_id() {
+        if let Ok(record) = state.stellar.verify_hash(&normalized_hash, &account).await {
+            if record.anchored {
+                let response = SubmitResponse {
+                    success: true,
+                    transaction_id: None,
+                    anchored_at: None,
+                    error: None,
+                    already_anchored: Some(true),
+                };
+                const ANCHOR_CACHE_TTL: u64 = 60 * 60 * 24 * 365; // 1 year
+                if let Err(e) = state.cache.set(&cache_key, &response, ANCHOR_CACHE_TTL).await {
+                    warn!("Failed to re-cache existing anchor for {}: {}", normalized_hash, e);
+                }
+                info!(
+                    "Chain already has an anchor for {} (cache miss) — skipping re-submit",
+                    normalized_hash
+                );
+                return Json(response).into_response();
+            }
+        }
+    }
+
+    // Two concurrent submits of the SAME hash both pass the checks above as a
+    // cache miss. Let only one actually anchor; the other waits for it to
+    // finish and returns its cached result (issue #1828).
+    {
+        let mut inflight = submit_inflight().lock().await;
+        if inflight.contains(&normalized_hash) {
+            drop(inflight);
+            for _ in 0..100 {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                if let Ok(Some(cached)) = state.cache.get::<SubmitResponse>(&cache_key).await {
+                    return Json(cached).into_response();
+                }
+            }
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(SubmitResponse {
+                    success: false,
+                    transaction_id: None,
+                    anchored_at: None,
+                    error: Some(
+                        "anchor already in progress for this hash; try again".to_string(),
+                    ),
+                    already_anchored: None,
+                }),
+            )
+                .into_response();
+        }
+        inflight.insert(normalized_hash.clone());
+    }
+
     info!(
         "Anchoring document hash {} submitted by {}",
         normalized_hash, req.submitter
@@ -1278,17 +1391,20 @@ pub async fn submit_document(
     state.metrics.increment_request_count();
     state.metrics.increment_route_count("submit");
 
-    match state
+    let anchor_result = state
         .stellar
         .anchor_hash(&normalized_hash, &req.submitter, &state.stellar_secret_key)
-        .await
-    {
+        .await;
+    submit_inflight().lock().await.remove(&normalized_hash);
+
+    match anchor_result {
         Ok(result) => {
             let response = SubmitResponse {
                 success: true,
                 transaction_id: Some(result.tx_hash.clone()),
                 anchored_at: Some(result.anchored_at),
                 error: None,
+                already_anchored: None,
             };
 
             // Cache the result so duplicate submissions get a fast 200.
@@ -1343,6 +1459,7 @@ pub async fn submit_document(
                     transaction_id: None,
                     anchored_at: None,
                     error: Some("failed to anchor document".to_string()),
+                    already_anchored: None,
                 }),
             )
                 .into_response()
