@@ -130,6 +130,7 @@ async fn revoke_then_verify_shows_revoked_state() {
         transaction_id: Some("txhash-anchor-1".to_string()),
         anchored_at: Some(1704067200),
         error: None,
+        already_anchored: None,
     };
     state
         .cache
@@ -184,6 +185,7 @@ async fn revoke_reports_stellar_failure() {
         transaction_id: Some("txhash-anchor-1".to_string()),
         anchored_at: Some(1704067200),
         error: None,
+        already_anchored: None,
     };
     state
         .cache
