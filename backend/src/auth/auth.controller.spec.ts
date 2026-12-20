@@ -180,3 +180,45 @@ describe('AuthController', () => {
     expect(authService.refreshToken).not.toHaveBeenCalled();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Route-specific throttling (#1748)
+// ---------------------------------------------------------------------------
+import 'reflect-metadata';
+import { Throttle } from '@nestjs/throttler';
+
+describe('AuthController — route throttling (#1748)', () => {
+  /**
+   * @Throttle({ default: { limit, ttl } }) stores its metadata under the key
+   * that @nestjs/throttler reads: 'throttler:throttle'.
+   */
+  const THROTTLE_METADATA_KEY = 'throttler:throttle';
+
+  function getThrottleMetadata(target: object, methodName: string) {
+    return Reflect.getMetadata(THROTTLE_METADATA_KEY, target, methodName);
+  }
+
+  it.each([
+    ['challengeTwoFactor'],
+    ['resendVerification'],
+    ['forgotPassword'],
+    ['resetPassword'],
+  ])('%s has a @Throttle decorator', (method) => {
+    const meta = getThrottleMetadata(AuthController.prototype, method);
+    expect(meta).toBeDefined();
+    expect(meta?.default?.limit).toBeGreaterThan(0);
+    expect(meta?.default?.ttl).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ['challengeTwoFactor'],
+    ['resendVerification'],
+    ['forgotPassword'],
+    ['resetPassword'],
+  ])('%s is limited to 5 requests per 15 minutes', (method) => {
+    const meta = getThrottleMetadata(AuthController.prototype, method);
+    expect(meta?.default?.limit).toBe(5);
+    // 15 minutes in milliseconds
+    expect(meta?.default?.ttl).toBe(15 * 60 * 1000);
+  });
+});

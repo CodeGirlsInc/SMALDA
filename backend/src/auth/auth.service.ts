@@ -176,21 +176,48 @@ export class AuthService {
       }
 
       if (payload.sid) {
-        const session = await this.sessionsRepository.findOne({
-          where: { id: payload.sid, userId: user.id },
-        });
-        if (!session || session.revokedAt) {
+        // Atomically revoke the session: only succeed when the session is
+        // currently active (revoked_at IS NULL).  Two concurrent requests with
+        // the same token will race; at most one will see affected rows > 0.
+        // (#1746)
+        const result = await this.sessionsRepository
+          .createQueryBuilder()
+          .update()
+          .set({ revokedAt: new Date() })
+          .where('id = :id AND user_id = :userId AND revoked_at IS NULL', {
+            id: payload.sid,
+            userId: user.id,
+          })
+          .execute();
+
+        if (!result.affected || result.affected === 0) {
+          // The session was already revoked — this is a replayed token.
+          // Revoke the entire token family to protect the user. (#1746)
+          await this.revokeAllUserSessions(user.id);
+          await this.invalidateUserAccessTokens(user.id);
           throw new UnauthorizedException('Invalid refresh token');
         }
-        session.revokedAt = new Date();
-        await this.sessionsRepository.save(session);
       }
 
       await this.revokeRefreshToken(payload);
       return this.issueTokens(user, context);
-    } catch {
+    } catch (err) {
+      if (
+        err instanceof UnauthorizedException ||
+        err instanceof BadRequestException
+      ) {
+        throw err;
+      }
       throw new UnauthorizedException('Invalid refresh token');
     }
+  }
+
+  /** Revokes every active session belonging to a user. */
+  private async revokeAllUserSessions(userId: string): Promise<void> {
+    await this.sessionsRepository.update(
+      { userId },
+      { revokedAt: new Date() },
+    );
   }
 
   async logout(
