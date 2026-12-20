@@ -5,6 +5,7 @@ import { DocumentsService } from '../documents/documents.service';
 import { VerificationService } from './verification.service';
 import { VerificationCacheService } from './verification-cache.service';
 import { VerificationStatus } from './entities/verification-record.entity';
+import { DocumentStatus } from '../documents/entities/document.entity';
 
 // Stricter rate limiting for public endpoint (10 requests per minute)
 @Throttle({ default: { ttl: 60000, limit: 10 } })
@@ -36,6 +37,7 @@ export class VerificationController {
     if (!document) {
       const response = {
         verified: false,
+        revoked: false,
         message: 'Document not found',
         verificationStatus: null,
         documentStatus: null,
@@ -53,13 +55,26 @@ export class VerificationController {
     // PENDING and FAILED records must be reported as unverified with their
     // status so callers can distinguish the two.
     let response;
-    if (record?.status === VerificationStatus.CONFIRMED) {
+    const revoked =
+      document.status === DocumentStatus.REVOKED ||
+      document.status === DocumentStatus.REJECTED;
+    if (record?.status === VerificationStatus.CONFIRMED && !revoked) {
       response = {
         verified: true,
+        revoked: false,
         stellarTxHash: record.stellarTxHash,
         stellarLedger: record.stellarLedger,
         anchoredAt: record.anchoredAt,
         verificationStatus: record.status,
+        documentStatus: document.status,
+      };
+    } else if (revoked) {
+      response = {
+        verified: false,
+        revoked: true,
+        message: 'Document verification has been revoked',
+        revokedAt: document.updatedAt ?? null,
+        verificationStatus: record?.status ?? null,
         documentStatus: document.status,
       };
     } else {
@@ -71,6 +86,7 @@ export class VerificationController {
             : 'Document has not been verified on Stellar';
       response = {
         verified: false,
+        revoked: false,
         message,
         verificationStatus: record?.status ?? null,
         documentStatus: document.status,

@@ -56,6 +56,7 @@ export const disputeReasonSchema = z.object({
 export const disputeResponseSchema = z.object({
   id: z.string().uuid(),
   documentId: contractUuidSchema(disputeContract.documentId.format),
+  documentTitle: z.string().nullable().optional(),
   // Responses stay lenient: disputes filed before the limits may be shorter.
   description: z.string().min(1),
   reason: disputeReasonSchema.nullable(),
@@ -67,6 +68,9 @@ export const disputeResponseSchema = z.object({
 export const disputeListResponseSchema = z.object({
   data: z.array(disputeResponseSchema),
   total: z.number().int().nonnegative(),
+  page: z.number().int().positive().optional(),
+  limit: z.number().int().positive().optional(),
+  totalPages: z.number().int().nonnegative().optional(),
 });
 
 export type DisputeReason = z.infer<typeof disputeReasonSchema>;

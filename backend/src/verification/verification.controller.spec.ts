@@ -5,6 +5,7 @@ import { VerificationController } from './verification.controller';
 import { DocumentsService } from '../documents/documents.service';
 import { VerificationService } from './verification.service';
 import { VerificationCacheService } from './verification-cache.service';
+import { DocumentStatus } from '../documents/entities/document.entity';
 import {
   VerificationStatus,
 } from './entities/verification-record.entity';
@@ -186,6 +187,35 @@ describe('VerificationController', () => {
 
       expect(result.verified).toBe(false);
       expect(result.verificationStatus).toBe('pending');
+      expect(result).not.toHaveProperty('stellarTxHash');
+    });
+
+    it('should report revoked documents as unverified even with a confirmed record', async () => {
+      const doc = {
+        id: 'doc-1',
+        fileHash: '4'.repeat(64),
+        status: DocumentStatus.REVOKED,
+        updatedAt: new Date('2025-06-02T00:00:00Z'),
+      };
+      const record = {
+        id: 'vr-5',
+        documentId: 'doc-1',
+        stellarTxHash: 'tx-hash-revoked',
+        stellarLedger: 43,
+        anchoredAt: new Date('2025-06-01T00:00:00Z'),
+        status: VerificationStatus.CONFIRMED,
+      };
+      mockDocumentsService.findByFileHash.mockResolvedValueOnce(doc);
+      mockVerificationService.findLatestByDocument.mockResolvedValueOnce(
+        record,
+      );
+
+      const result = await controller.verifyByHash('4'.repeat(64));
+
+      expect(result.verified).toBe(false);
+      expect(result.revoked).toBe(true);
+      expect(result.documentStatus).toBe('revoked');
+      expect(result.revokedAt).toEqual(new Date('2025-06-02T00:00:00Z'));
       expect(result).not.toHaveProperty('stellarTxHash');
     });
 

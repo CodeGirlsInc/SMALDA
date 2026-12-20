@@ -75,8 +75,18 @@ export class DisputeController {
       limit,
     );
 
+    const data = await Promise.all(
+      result.data.map(async (dispute) => {
+        const document = await this.documentsService.findById(
+          dispute.documentId,
+        );
+        return { ...dispute, documentTitle: document?.title ?? null };
+      }),
+    );
+
     return {
       ...result,
+      data,
       totalPages: Math.ceil(result.total / limit),
     };
   }

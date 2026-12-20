@@ -90,11 +90,9 @@ jobs:
 
       # Fails only on hardcoded strings that are not in
       # scripts/hardcoded-strings-baseline.json (see frontend/README.md).
-      # Non-blocking while the regex heuristic beds in; remove
-      # continue-on-error once the team is happy with its signal.
+      # The baseline is refreshed only when a string is deliberately translated.
       - name: Check hardcoded strings
         run: npm run check:hardcoded
-        continue-on-error: true
 
       - name: Build
         run: npm run build

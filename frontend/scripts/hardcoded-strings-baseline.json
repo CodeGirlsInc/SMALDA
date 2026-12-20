@@ -3,25 +3,21 @@
   "violations": {
     "app/[locale]/(protected)/admin/users/page.tsx": {
       "All roles": 1,
-      "Admin": 2,
-      "All statuses": 1,
-      "Active": 1,
-      "Suspended": 1
+      "Admin": 2
+    },
+    "app/[locale]/(protected)/disputes/[id]/page.tsx": {
+      "Select a resolution": 1
     },
     "app/[locale]/(protected)/disputes/page.tsx": {
       "All Statuses": 1
     },
     "app/[locale]/(protected)/reports/page.tsx": {
-      "All statuses": 1,
-      "Verified": 1,
-      "Pending": 1,
-      "Rejected": 1
+      "All statuses": 1
     },
     "app/[locale]/(protected)/settings/data/page.tsx": {
-      "All uploaded documents will be permanently deleted": 1,
-      "All verification records will be removed": 1,
-      "Your profile and account credentials will be erased": 1,
-      "You will be logged out immediately": 1
+      "Your profile will be anonymized and active sessions removed": 1,
+      "Access logs are retained for security and audit purposes": 1,
+      "You will be signed out after the erasure completes": 1
     },
     "app/global-error.tsx": {
       "Application error": 1

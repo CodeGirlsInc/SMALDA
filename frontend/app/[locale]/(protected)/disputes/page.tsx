@@ -101,7 +101,7 @@ export default function DisputesPage() {
         </div>
         <button
           type="button"
-          onClick={() => setShowModal(true)}
+          onClick={handleOpenModal}
           className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
         >
           File a new dispute
@@ -233,6 +233,33 @@ export default function DisputesPage() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {!loading && !error && disputes.length > 0 && (
+        <nav
+          className="mt-4 flex items-center justify-between"
+          aria-label="Dispute pagination"
+        >
+          <button
+            type="button"
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            disabled={page <= 1}
+            className="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 disabled:opacity-40"
+          >
+            Previous
+          </button>
+          <span className="text-sm text-gray-600">
+            Page {page} of {totalPages}
+          </span>
+          <button
+            type="button"
+            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            disabled={page >= totalPages}
+            className="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 disabled:opacity-40"
+          >
+            Next
+          </button>
+        </nav>
       )}
     </main>
   );
