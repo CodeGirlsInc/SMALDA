@@ -397,7 +397,7 @@ describe('AuthService — refreshToken() concurrency and replay (#1746)', () => 
           if (!v.revokedAt) v.revokedAt = new Date();
         }
       }),
-      findOne: jest.fn(),
+      findOne: jest.fn(async () => sessions.get('session-active') ?? null),
       find: jest.fn(),
       createQueryBuilder: jest.fn(() => ({
         update: jest.fn().mockReturnThis(),
@@ -491,7 +491,8 @@ describe('AuthService — refreshToken() concurrency and replay (#1746)', () => 
     // First refresh succeeds and revokes the session.
     await service.refreshToken({ refreshToken: 'token' });
 
-    // Replay: session is already revoked → all sessions should be revoked.
+    // Replay well after the rotation → all sessions should be revoked.
+    sessions.get('session-active')!.revokedAt = new Date(Date.now() - 60_000);
     await expect(
       service.refreshToken({ refreshToken: 'token' }),
     ).rejects.toThrow(UnauthorizedException);
@@ -502,6 +503,27 @@ describe('AuthService — refreshToken() concurrency and replay (#1746)', () => 
       { userId: 'user-1' },
       { revokedAt: expect.any(Date) },
     );
+  });
+
+  it('only rejects a token reused right after rotation, e.g. by a second tab', async () => {
+    mockJwtServiceLocal.verifyAsync.mockResolvedValue({
+      sub: 'user-1',
+      typ: 'refresh',
+      sid: 'session-active',
+      jti: 'jti-refresh-tab',
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    });
+
+    await service.refreshToken({ refreshToken: 'token' });
+    await expect(
+      service.refreshToken({ refreshToken: 'token' }),
+    ).rejects.toThrow(UnauthorizedException);
+
+    expect(module_sessions_repo_hack(service).update).not.toHaveBeenCalledWith(
+      { userId: 'user-1' },
+      expect.anything(),
+    );
+    expect(mockRevocationLocal.revokeUser).not.toHaveBeenCalled();
   });
 });
 

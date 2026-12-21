@@ -27,6 +27,8 @@ import { MailService } from '../mail/mail.service';
 import { durationMilliseconds } from './auth-cookie';
 
 const RECENT_LOGIN_WINDOW_SECONDS = 15 * 60;
+/** Reusing a refresh token this soon after rotation is not treated as theft. */
+const REFRESH_REUSE_GRACE_MS = 10_000;
 
 type EmailTokenType = 'password_reset' | 'email_verification';
 
@@ -167,6 +169,9 @@ export class AuthService {
       );
 
       if (await this.tokenRevocationService.isRevoked(payload.jti)) {
+        // Only rotated or logged-out tokens are blacklisted by jti, so this
+        // token was already spent and is being replayed (#1746).
+        await this.handleRefreshTokenReuse(payload);
         throw new UnauthorizedException('Invalid refresh token');
       }
 
@@ -191,10 +196,9 @@ export class AuthService {
           .execute();
 
         if (!result.affected || result.affected === 0) {
-          // The session was already revoked — this is a replayed token.
-          // Revoke the entire token family to protect the user. (#1746)
-          await this.revokeAllUserSessions(user.id);
-          await this.invalidateUserAccessTokens(user.id);
+          // Either a concurrent refresh won the race, or the session was
+          // revoked by the user (session list, password change). Neither is
+          // token theft, so the user's other sessions are left alone.
           throw new UnauthorizedException('Invalid refresh token');
         }
       }
@@ -212,7 +216,30 @@ export class AuthService {
     }
   }
 
-  /** Revokes every active session belonging to a user. */
+  /**
+   * Revokes all of the user's sessions when a spent refresh token is replayed.
+   * A token spent moments ago is most likely a second browser tab refreshing
+   * with the same cookie, so within the grace period it is only rejected.
+   */
+  private async handleRefreshTokenReuse(payload: JwtPayload): Promise<void> {
+    if (!payload.sid) return;
+
+    const session = await this.sessionsRepository.findOne({
+      where: { id: payload.sid, userId: payload.sub },
+    });
+    const revokedAt = session?.revokedAt;
+    if (
+      revokedAt &&
+      Date.now() - new Date(revokedAt).getTime() < REFRESH_REUSE_GRACE_MS
+    ) {
+      return;
+    }
+
+    await this.revokeAllUserSessions(payload.sub);
+    await this.invalidateUserAccessTokens(payload.sub);
+  }
+
+  /** Revokes every session belonging to a user. */
   private async revokeAllUserSessions(userId: string): Promise<void> {
     await this.sessionsRepository.update(
       { userId },

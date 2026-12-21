@@ -88,7 +88,10 @@ describe('LoginRateLimitGuard (#1747)', () => {
     // Advance time past the window (15 minutes).
     jest.advanceTimersByTime(16 * 60 * 1000);
 
-    // The check evicts the stale entries; guard should allow again.
+    // A request from someone else sweeps the expired key out of the Map.
+    guard.canActivate(makeContext('5.6.7.8', 'other@example.com'));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((guard as any).attempts.size).toBe(0);
     expect(guard.canActivate(ctx)).toBe(true);
 
     jest.useRealTimers();

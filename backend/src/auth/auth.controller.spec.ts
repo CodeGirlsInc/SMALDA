@@ -185,17 +185,20 @@ describe('AuthController', () => {
 // Route-specific throttling (#1748)
 // ---------------------------------------------------------------------------
 import 'reflect-metadata';
-import { Throttle } from '@nestjs/throttler';
 
 describe('AuthController — route throttling (#1748)', () => {
   /**
-   * @Throttle({ default: { limit, ttl } }) stores its metadata under the key
-   * that @nestjs/throttler reads: 'throttler:throttle'.
+   * @nestjs/throttler v6 stores each value on the handler itself, under
+   * 'THROTTLER:LIMIT' / 'THROTTLER:TTL' followed by the throttler name.
    */
-  const THROTTLE_METADATA_KEY = 'throttler:throttle';
-
   function getThrottleMetadata(target: object, methodName: string) {
-    return Reflect.getMetadata(THROTTLE_METADATA_KEY, target, methodName);
+    const handler = (target as Record<string, object>)[methodName];
+    return {
+      default: {
+        limit: Reflect.getMetadata('THROTTLER:LIMITdefault', handler),
+        ttl: Reflect.getMetadata('THROTTLER:TTLdefault', handler),
+      },
+    };
   }
 
   it.each([
