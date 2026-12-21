@@ -152,8 +152,8 @@ function PortfolioExport({
 
   function buildQueryParams() {
     const params = new URLSearchParams();
-    if (dateFrom) params.set("dateFrom", dateFrom);
-    if (dateTo) params.set("dateTo", dateTo);
+    if (dateFrom) params.set("from", dateFrom);
+    if (dateTo) params.set("to", dateTo);
     if (status !== "all") params.set("status", status);
     return params.toString();
   }
@@ -351,8 +351,8 @@ function DocumentsTable({
     setError(null);
     try {
       const params = new URLSearchParams();
-      if (dateFrom) params.set("dateFrom", dateFrom);
-      if (dateTo) params.set("dateTo", dateTo);
+      if (dateFrom) params.set("from", dateFrom);
+      if (dateTo) params.set("to", dateTo);
       if (status !== "all") params.set("status", status);
       const qs = params.toString();
 

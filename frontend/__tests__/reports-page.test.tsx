@@ -48,6 +48,53 @@ afterEach(() => {
 });
 
 describe("ReportsPage export buttons", () => {
+  it("uses the API date filter names for the list and both exports", async () => {
+    mockFetch.mockResolvedValue(response([]));
+    renderPage();
+    await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+
+    fireEvent.change(screen.getByLabelText("From"), {
+      target: { value: "2026-01-03" },
+    });
+    fireEvent.change(screen.getByLabelText("To"), {
+      target: { value: "2026-01-31" },
+    });
+
+    const expectDateFilters = (url: string) => {
+      const params = new URL(url, "http://localhost").searchParams;
+      expect(params.get("from")).toBe("2026-01-03");
+      expect(params.get("to")).toBe("2026-01-31");
+      expect(params.has("dateFrom")).toBe(false);
+      expect(params.has("dateTo")).toBe(false);
+    };
+
+    await waitFor(() => {
+      const listCall = mockFetch.mock.calls.filter((call) =>
+        String(call[0]).includes("/documents?"),
+      ).pop();
+      expect(listCall).toBeDefined();
+      expectDateFilters(String(listCall?.[0]));
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /download as excel/i }));
+    await waitFor(() => {
+      const exportCall = mockFetch.mock.calls.find((call) =>
+        String(call[0]).includes("/documents/export/excel"),
+      );
+      expect(exportCall).toBeDefined();
+      expectDateFilters(String(exportCall?.[0]));
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /download as pdf/i }));
+    await waitFor(() => {
+      const exportCall = mockFetch.mock.calls.find((call) =>
+        String(call[0]).includes("/documents/export/pdf"),
+      );
+      expect(exportCall).toBeDefined();
+      expectDateFilters(String(exportCall?.[0]));
+    });
+  });
+
   it("calls the versioned, credentialed excel export endpoint and shows a clear error instead of a silent fallback", async () => {
     mockFetch.mockResolvedValue(response([]));
     renderPage();
