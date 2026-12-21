@@ -19,8 +19,7 @@ use stellar_doc_verifier::hash_validator::HashValidator;
 use stellar_doc_verifier::metrics::MetricsRegistry;
 use stellar_doc_verifier::rate_limit::build_rate_limiter;
 use stellar_doc_verifier::stellar::{StellarClient, MIN_BASE_FEE};
-use stellar_doc_verifier::types::{TransferRecord, TransferRequest};
-use stellar_doc_verifier::AppState;
+use stellar_doc_verifier::{AppState, TransferRecord, TransferRequest};
 
 const SECRET: &str = "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
