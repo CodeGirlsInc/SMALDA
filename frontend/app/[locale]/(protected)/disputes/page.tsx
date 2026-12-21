@@ -22,6 +22,8 @@ import { FileDisputeModal } from "@/components/disputes/FileDisputeModal";
 
 type Document = Pick<DocumentListItem, "id" | "title">;
 
+const PAGE_SIZE = 20;
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -46,21 +48,31 @@ export default function DisputesPage() {
   const [statusFilter, setStatusFilter] = useState<DisputeStatus | "ALL">(
     "ALL",
   );
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
 
   const fetchDisputes = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const disputesData = disputeListResponseSchema.parse(
-        await request<unknown>(apiUrl("/disputes")),
+        await request<unknown>(
+          apiUrl(`/disputes?page=${page}&limit=${PAGE_SIZE}`),
+        ),
       );
       setDisputes(disputesData.data);
+      setTotalPages(
+        Math.max(
+          1,
+          disputesData.totalPages ?? Math.ceil(disputesData.total / PAGE_SIZE),
+        ),
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load disputes.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [page]);
 
   const fetchDocuments = useCallback(async () => {
     try {
@@ -78,8 +90,13 @@ export default function DisputesPage() {
 
   useEffect(() => {
     fetchDisputes();
+  }, [fetchDisputes]);
+
+  // Only the dispute form needs the documents, so load them when it opens.
+  const handleOpenModal = () => {
+    setShowModal(true);
     fetchDocuments();
-  }, [fetchDisputes, fetchDocuments]);
+  };
 
   const handleDisputeFiled = (newDispute: DisputeResponse) => {
     setDisputes((prevDisputes) => [newDispute, ...prevDisputes]);
@@ -194,8 +211,10 @@ export default function DisputesPage() {
               {filteredDisputes.map((dispute) => (
                 <tr key={dispute.id} className="hover:bg-gray-50">
                   <td className="px-4 py-3 font-medium text-gray-900">
-                    {documents.find((d) => d.id === dispute.documentId)
-                      ?.title ?? dispute.documentId}
+                    {dispute.documentTitle ??
+                      documents.find((d) => d.id === dispute.documentId)
+                        ?.title ??
+                      dispute.documentId}
                   </td>
                   <td
                     className="px-4 py-3 text-gray-700 truncate"
