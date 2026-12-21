@@ -553,10 +553,11 @@ pub async fn serve_with_shutdown_timeout<F>(
     shutdown_notify: std::sync::Arc<tokio::sync::Notify>,
     shutdown_timeout: std::time::Duration,
 ) where
-    F: std::future::Future<Output = std::io::Result<()>>,
+    // axum's graceful server is `IntoFuture`, not itself a `Future`.
+    F: std::future::IntoFuture<Output = std::io::Result<()>>,
 {
     tokio::select! {
-        result = server => {
+        result = std::future::IntoFuture::into_future(server) => {
             match result {
                 Ok(()) => info!("All connections drained; shutdown complete"),
                 Err(e) => warn!("Server error during shutdown: {}", e),

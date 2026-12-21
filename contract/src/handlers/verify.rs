@@ -8,6 +8,7 @@ use futures::future::join_all;
 use tracing::{info, warn};
 
 use crate::hash_validator::{HashValidator, ValidationError as HashValidationError};
+use crate::stellar::TransactionRecord;
 use crate::{
     AppState, BatchVerifyItem, BatchVerifyRequest, BatchVerifyResponse, HistoryResponse,
     ValidationErrorResponse, VerifyRequest, VerifyResponse,
