@@ -12,7 +12,11 @@ import { stellarTxUrl } from "@/lib/stellar";
 
 interface VerificationResult {
   verified: boolean;
+  revoked?: boolean;
   message?: string;
+  revokedAt?: string | null;
+  verificationStatus?: string | null;
+  documentStatus?: string | null;
   stellarTxHash?: string;
   stellarLedger?: number;
   anchoredAt?: string;
@@ -131,7 +135,40 @@ export default function PublicVerifyPage() {
 
         {result && !invalid && !error && (
           <div>
-            {result.verified ? (
+            {result.revoked || result.documentStatus === "revoked" || result.documentStatus === "rejected" ? (
+              <div className="text-center" data-testid="revoked-result">
+                <span
+                  aria-hidden="true"
+                  className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-amber-100 text-amber-600"
+                >
+                  <svg
+                    className="h-8 w-8"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M12 9v4m0 4h.01M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"
+                    />
+                  </svg>
+                </span>
+                <h2 className="mt-3 text-lg font-bold text-amber-700">
+                  Revoked
+                </h2>
+                <p className="mt-1 text-sm text-gray-500">
+                  {result.message ??
+                    "This document was previously recorded but verification has been revoked."}
+                </p>
+                {result.revokedAt && (
+                  <p className="mt-2 text-xs text-gray-500">
+                    Revoked on {new Date(result.revokedAt).toLocaleString()}
+                  </p>
+                )}
+              </div>
+            ) : result.verified ? (
               <div className="text-center">
                 <span
                   aria-hidden="true"

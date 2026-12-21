@@ -2,11 +2,18 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 
 ## Getting Started
 
-First, run the development server:
+First, copy the environment template and adjust it for your setup:
 
 ```bash
+cp .env.example .env.local
 npm run dev
 ```
+
+See [.env.example](./.env.example) for every supported `NEXT_PUBLIC_*` variable.
+In particular, set `NEXT_PUBLIC_STELLAR_NETWORK=public` when you want mainnet
+explorer links; any other value (including `testnet`) uses the testnet explorer.
+`NEXT_PUBLIC_WS_URL` is optional — clients derive a `ws://`/`wss://` origin from
+the current page when it is not set.
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
@@ -46,8 +53,8 @@ User-facing copy goes in `messages/{en,fr,es}.json` and is read with `useTransla
 
 ### Hardcoded-string baseline
 
-Strings that were already hardcoded when the check was added to CI are listed in `scripts/hardcoded-strings-baseline.json`, keyed by file and text (not line number). The check fails only on strings that are **not** in the baseline, so existing debt does not block PRs but new debt cannot be added. The CI step is currently `continue-on-error` while the heuristic beds in.
+Strings that were already hardcoded when the check was added to CI are listed in `scripts/hardcoded-strings-baseline.json`, keyed by file and text (not line number). The check fails only on strings that are **not** in the baseline, so existing debt does not block PRs but new debt cannot be added. The CI step is blocking.
 
-- **Translated a baselined string?** The check prints a reminder. Run `npm run check:hardcoded -- --update-baseline` and commit the smaller baseline. The goal is to ratchet it down to empty.
+- **Translated a baselined string?** The check prints a reminder. Run `npm run check:hardcoded -- --update-baseline` and commit the smaller baseline. The goal is to ratchet it down to empty. Only regenerate the baseline after removing hardcoded strings; never add new entries by hand just to silence a failure.
 - **Got a new violation?** Move the copy into `messages/*.json`. Do not regenerate the baseline to silence it. If the match is a false positive, adjust the markup or the ignore patterns in `scripts/check-hardcoded-strings.mjs`.
 

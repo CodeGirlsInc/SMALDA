@@ -59,6 +59,21 @@ describe('DisputeController', () => {
     expect(controller).toBeDefined();
   });
 
+  describe('getMyDisputes()', () => {
+    it('includes document titles without fetching all documents', async () => {
+      const result = await controller.getMyDisputes(
+        { user: { id: 'user-1' } } as any,
+        { page: 1, limit: 20 } as any,
+      );
+
+      expect(result.data[0]).toMatchObject({
+        id: 'dispute-1',
+        documentTitle: 'Land Deed',
+      });
+      expect(mockDocumentsService.findById).toHaveBeenCalledWith('doc-1');
+    });
+  });
+
   describe('fileDispute()', () => {
     it('should allow owner to file dispute on own document', async () => {
       const result = await controller.fileDispute(

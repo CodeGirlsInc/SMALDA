@@ -7,6 +7,7 @@ import {
 export class DisputeResponseDto {
   id: string;
   documentId: string;
+  documentTitle?: string | null;
   description: string;
   reason: DisputeReason | null;
   filedBy: string;
