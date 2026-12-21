@@ -29,6 +29,14 @@ fn lib_source() -> String {
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", manifest_dir.display()))
 }
 
+fn handler_source(module: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("handlers")
+        .join(format!("{module}.rs"));
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
+}
+
 /// Every `pub mod <name>;` declaration in declaration order.
 fn declared_modules(source: &str) -> Vec<&str> {
     source
@@ -60,14 +68,7 @@ const DELIBERATELY_PUBLIC: &[&str] = &[
 /// `src/lib.rs` (a public signature names one of their types, or narrowing would
 /// surface pre-existing dead code under `-- -D warnings`).
 const PUBLIC_BUT_INTERNAL: &[&str] = &[
-    "error",
-    "event",
-    "handlers",
-    "health",
-    "module",
-    "retry",
-    "routes",
-    "webhook",
+    "error", "event", "handlers", "health", "module", "retry", "routes", "webhook",
 ];
 
 #[test]
@@ -135,6 +136,35 @@ fn the_documentation_table_lists_every_public_module() {
         assert!(
             source.contains(name),
             "module `{name}` is public but not mentioned in the src/lib.rs table"
+        );
+    }
+}
+
+#[test]
+fn operation_handlers_have_one_implementation_under_handlers() {
+    let lib = lib_source();
+    let operations = [
+        ("verify", "verify_document", "pub async fn"),
+        ("verify", "verify_document_by_hash", "pub async fn"),
+        ("verify", "verify_document_history", "pub async fn"),
+        ("verify", "batch_verify_documents", "pub async fn"),
+        ("verify", "verify_single_hash", "pub async fn"),
+        ("submit", "submit_document", "pub async fn"),
+        ("revoke", "revoke_document", "pub async fn"),
+        ("transfer", "compute_transfer_hash", "pub fn"),
+        ("transfer", "record_transfer", "pub async fn"),
+        ("transfer", "get_transfer_history", "pub async fn"),
+    ];
+
+    for (module, name, visibility) in operations {
+        let declaration = format!("{visibility} {name}(");
+        assert!(
+            handler_source(module).contains(&declaration),
+            "handlers/{module}.rs must define `{name}`"
+        );
+        assert!(
+            !lib.contains(&declaration),
+            "lib.rs must not contain a second implementation of `{name}`"
         );
     }
 }

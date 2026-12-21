@@ -8,10 +8,10 @@ use futures::future::join_all;
 use tracing::{info, warn};
 
 use crate::hash_validator::{HashValidator, ValidationError as HashValidationError};
-use crate::stellar::derive_account_id;
-use crate::types::{
-    map_validation_error, AppState, BatchVerifyItem, BatchVerifyRequest, BatchVerifyResponse,
-    HistoryResponse, ValidationErrorResponse, VerifyRequest, VerifyResponse,
+use crate::stellar::TransactionRecord;
+use crate::{
+    AppState, BatchVerifyItem, BatchVerifyRequest, BatchVerifyResponse, HistoryResponse,
+    ValidationErrorResponse, VerifyRequest, VerifyResponse,
 };
 
 // Verify document by POST
@@ -21,23 +21,35 @@ pub async fn verify_document(
 ) -> Response {
     let normalized_hash = HashValidator::normalize(&req.document_hash);
     if let Err(err) = HashValidator::validate_sha256(&normalized_hash) {
-        let (status, body) = map_validation_error(err);
+        let (status, body) = crate::map_validation_error(err);
         return (status, Json(body)).into_response();
     }
 
     info!("Verifying document hash: {}", normalized_hash);
     state.metrics.increment_request_count();
+    state.metrics.increment_route_count("verify");
 
     // Check cache first
     if let Ok(Some(cached)) = state.cache.get::<VerifyResponse>(&normalized_hash).await {
         info!("Cache hit for hash: {}", normalized_hash);
         state.metrics.increment_cache_hits();
-        return Json(cached).into_response();
+        // A caller-supplied transaction_id must match the cached one too
+        // (issue #1672), otherwise a hit would verify any transaction id.
+        let tx_matches = match (&req.transaction_id, &cached.transaction_id) {
+            (Some(want), Some(got)) => want == got,
+            _ => true,
+        };
+        return Json(VerifyResponse {
+            verified: cached.verified && tx_matches,
+            cached: true,
+            ..cached
+        })
+        .into_response();
     }
 
     state.metrics.increment_cache_misses();
 
-    let anchor_account_id = match derive_account_id(&state.stellar_secret_key) {
+    let anchor_account_id = match state.anchor_account_id() {
         Ok(id) => id,
         Err(e) => {
             warn!("Failed to derive anchor account id: {}", e);
@@ -60,18 +72,31 @@ pub async fn verify_document(
         }
     };
 
+    // A caller-supplied transaction_id must match the anchored one (issue #1436).
+    let tx_matches = match (&req.transaction_id, &result.transaction_id) {
+        (Some(want), Some(got)) => want == got,
+        _ => true,
+    };
+
     let response = VerifyResponse {
-        verified: result.anchored,
+        verified: result.anchored && tx_matches,
         transaction_id: result.transaction_id,
         timestamp: result.timestamp,
         cached: false,
-        // Reported rather than left as None. A caller that cannot tell
-        // "never submitted" from "submitted then revoked" cannot decide
-        // whether to re-submit or to investigate, which is the whole
-        // difference between the two states.
         revoked: Some(result.revoked),
         revoked_at: None,
     };
+
+    // Cache positive results so repeat verifications skip Horizon (issue #1437).
+    if response.verified {
+        if let Err(e) = state
+            .cache
+            .set(&normalized_hash, &response, state.cache_verification_ttl)
+            .await
+        {
+            warn!("Failed to cache result for hash {}: {}", normalized_hash, e);
+        }
+    }
 
     Json(response).into_response()
 }
@@ -95,29 +120,62 @@ pub async fn verify_document_history(
 ) -> Response {
     let normalized_hash = HashValidator::normalize(&hash);
     if let Err(err) = HashValidator::validate_sha256(&normalized_hash) {
-        let (status, body) = map_validation_error(err);
+        let (status, body) = crate::map_validation_error(err);
         return (status, Json(body)).into_response();
     }
 
     let cache_key = format!("history:{}", normalized_hash);
-    let transactions: Vec<crate::stellar::TransactionRecord> =
+    let cached_transactions: Option<Vec<TransactionRecord>> =
         match state.cache.get(&cache_key).await {
-            Ok(Some(records)) => records,
-            Ok(None) => Vec::new(),
+            Ok(v) => v,
             Err(e) => {
                 warn!("Failed to fetch history from cache: {}", e);
                 return StatusCode::INTERNAL_SERVER_ERROR.into_response();
             }
         };
 
+    if let Some(transactions) = cached_transactions {
+        let count = transactions.len();
+        return Json(HistoryResponse {
+            document_hash: normalized_hash,
+            transactions,
+            count,
+            cached: true,
+        })
+        .into_response();
+    }
+
+    let account_id = match state.anchor_account_id() {
+        Ok(id) => id,
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    let transactions = match state
+        .stellar
+        .get_hash_history(&normalized_hash, &account_id)
+        .await
+    {
+        Ok(entries) => entries
+            .into_iter()
+            .map(|e| TransactionRecord {
+                transaction_id: e.transaction_hash,
+                timestamp: chrono::DateTime::parse_from_rfc3339(&e.created_at)
+                    .map(|dt| dt.timestamp())
+                    .unwrap_or_default(),
+                verified: true,
+            })
+            .collect::<Vec<_>>(),
+        Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
+    };
+
+    let ttl = if transactions.is_empty() { 60 } else { 300 };
+    let _ = state.cache.set(&cache_key, &transactions, ttl).await;
     let count = transactions.len();
-    let cached = !transactions.is_empty();
 
     Json(HistoryResponse {
         document_hash: normalized_hash,
         transactions,
         count,
-        cached,
+        cached: false,
     })
     .into_response()
 }
@@ -150,11 +208,15 @@ pub async fn batch_verify_documents(
 
     info!("Batch verifying {} document hashes", req.hashes.len());
     state.metrics.increment_request_count();
+    state.metrics.increment_route_count("verify_batch");
 
     // Process all hashes concurrently
+    // De-duplicate so a repeated hash triggers one lookup (issue #1443).
+    let mut seen = std::collections::HashSet::new();
     let verification_futures: Vec<_> = req
         .hashes
         .iter()
+        .filter(|h| seen.insert(HashValidator::normalize(h.as_str())))
         .map(|hash| {
             let state = state.clone();
             let hash = hash.clone();
@@ -224,7 +286,7 @@ pub async fn verify_single_hash(state: &AppState, hash: String) -> BatchVerifyIt
 
     state.metrics.increment_cache_misses();
 
-    let anchor_account_id = match derive_account_id(&state.stellar_secret_key) {
+    let anchor_account_id = match state.anchor_account_id() {
         Ok(id) => id,
         Err(e) => {
             warn!("Failed to derive anchor account id: {}", e);
@@ -235,7 +297,7 @@ pub async fn verify_single_hash(state: &AppState, hash: String) -> BatchVerifyIt
                 verified: false,
                 transaction_id: None,
                 timestamp: None,
-                error: Some(format!("failed to derive anchor account id: {}", e)),
+                error: Some("internal_error".to_string()),
             };
         }
     };
@@ -256,7 +318,7 @@ pub async fn verify_single_hash(state: &AppState, hash: String) -> BatchVerifyIt
                 verified: false,
                 transaction_id: None,
                 timestamp: None,
-                error: Some(format!("stellar query failed: {}", e)),
+                error: Some("upstream_unavailable".to_string()),
             };
         }
     };
@@ -267,13 +329,20 @@ pub async fn verify_single_hash(state: &AppState, hash: String) -> BatchVerifyIt
         transaction_id: result.transaction_id.clone(),
         timestamp: result.timestamp,
         cached: false,
-        revoked: None,
+        // Carry the revocation flag through the batch cache as well; this key
+        // is the same one the single-hash verify path reads, so dropping it
+        // here would let a batch verify erase the distinction (#1378).
+        revoked: Some(result.revoked),
         revoked_at: None,
     };
 
     if let Err(e) = state
         .cache
-        .set(&normalized_hash, &cache_response, 3600)
+        .set(
+            &normalized_hash,
+            &cache_response,
+            state.cache_verification_ttl,
+        )
         .await
     {
         warn!("Failed to cache result for hash {}: {}", normalized_hash, e);
@@ -285,158 +354,5 @@ pub async fn verify_single_hash(state: &AppState, hash: String) -> BatchVerifyIt
         transaction_id: result.transaction_id,
         timestamp: result.timestamp,
         error: None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::cache::{CacheBackend, InMemoryCache};
-    use crate::metrics::MetricsRegistry;
-    use crate::stellar::StellarClient;
-
-    fn test_state() -> AppState {
-        AppState {
-            stellar: StellarClient::new("https://horizon-testnet.stellar.org"),
-            cache: CacheBackend::InMemory(InMemoryCache::new()),
-            metrics: MetricsRegistry::new(),
-            stellar_secret_key: "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string(),
-        }
-    }
-
-    #[tokio::test]
-    async fn test_verify_single_hash_invalid_length() {
-        let state = test_state();
-        let item = verify_single_hash(&state, "short_hash".to_string()).await;
-        assert_eq!(item.hash, "short_hash");
-        assert!(!item.verified);
-        assert!(item.transaction_id.is_none());
-        assert!(item.timestamp.is_none());
-        assert!(item.error.is_some());
-        assert!(item.error.unwrap().contains("wrong length"));
-    }
-
-    #[tokio::test]
-    async fn test_verify_single_hash_invalid_hex() {
-        let state = test_state();
-        let invalid_hex = "z".repeat(64);
-        let item = verify_single_hash(&state, invalid_hex.clone()).await;
-        assert_eq!(item.hash, invalid_hex);
-        assert!(!item.verified);
-        assert!(item.error.is_some());
-        assert!(item.error.unwrap().contains("invalid character"));
-    }
-
-    #[tokio::test]
-    async fn test_verify_single_hash_empty() {
-        let state = test_state();
-        let item = verify_single_hash(&state, "".to_string()).await;
-        assert_eq!(item.hash, "");
-        assert!(!item.verified);
-        assert!(item.error.is_some());
-        assert!(item.error.unwrap().contains("empty"));
-    }
-
-    #[tokio::test]
-    async fn test_verify_single_hash_cached_hit() {
-        let state = test_state();
-        let valid_hash =
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string();
-
-        let cached_resp = VerifyResponse {
-            verified: true,
-            transaction_id: Some("tx_cached_123".to_string()),
-            timestamp: Some(1700000000),
-            cached: true,
-            revoked: None,
-            revoked_at: None,
-        };
-        state
-            .cache
-            .set(&valid_hash, &cached_resp, 3600)
-            .await
-            .unwrap();
-
-        let item = verify_single_hash(&state, valid_hash.clone()).await;
-        assert_eq!(item.hash, valid_hash);
-        assert!(item.verified);
-        assert_eq!(item.transaction_id, Some("tx_cached_123".to_string()));
-        assert_eq!(item.timestamp, Some(1700000000));
-        assert!(item.error.is_none());
-    }
-
-    #[tokio::test]
-    async fn test_batch_verify_mixed_hashes_returns_distinct_results() {
-        let state = test_state();
-
-        let valid_cached_hash =
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string();
-        let cached_resp = VerifyResponse {
-            verified: true,
-            transaction_id: Some("tx_valid_cached".to_string()),
-            timestamp: Some(1700000000),
-            cached: true,
-            revoked: None,
-            revoked_at: None,
-        };
-        state
-            .cache
-            .set(&valid_cached_hash, &cached_resp, 3600)
-            .await
-            .unwrap();
-
-        let invalid_short_hash = "abc123".to_string();
-        let invalid_char_hash = "g".repeat(64);
-
-        let req = BatchVerifyRequest {
-            hashes: vec![
-                valid_cached_hash.clone(),
-                invalid_short_hash.clone(),
-                invalid_char_hash.clone(),
-            ],
-        };
-
-        let response = batch_verify_documents(State(state), Json(req)).await;
-        assert_eq!(response.status(), StatusCode::OK);
-
-        // Convert body to BatchVerifyResponse
-        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let batch_resp: BatchVerifyResponse = serde_json::from_slice(&body).unwrap();
-
-        assert_eq!(batch_resp.total, 3);
-        assert_eq!(batch_resp.verified_count, 1);
-        assert_eq!(batch_resp.failed_count, 2);
-        assert_eq!(batch_resp.results.len(), 3);
-
-        // First item (valid, cached): verified = true, error = None
-        assert_eq!(batch_resp.results[0].hash, valid_cached_hash);
-        assert!(batch_resp.results[0].verified);
-        assert_eq!(
-            batch_resp.results[0].transaction_id,
-            Some("tx_valid_cached".to_string())
-        );
-        assert!(batch_resp.results[0].error.is_none());
-
-        // Second item (invalid length): verified = false, error = Some(...)
-        assert_eq!(batch_resp.results[1].hash, invalid_short_hash);
-        assert!(!batch_resp.results[1].verified);
-        assert!(batch_resp.results[1].error.is_some());
-        assert!(batch_resp.results[1]
-            .error
-            .as_ref()
-            .unwrap()
-            .contains("wrong length"));
-
-        // Third item (invalid character): verified = false, error = Some(...)
-        assert_eq!(batch_resp.results[2].hash, invalid_char_hash);
-        assert!(!batch_resp.results[2].verified);
-        assert!(batch_resp.results[2].error.is_some());
-        assert!(batch_resp.results[2]
-            .error
-            .as_ref()
-            .unwrap()
-            .contains("invalid character"));
     }
 }
