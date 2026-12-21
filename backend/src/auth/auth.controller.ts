@@ -16,6 +16,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Throttle } from '@nestjs/throttler';
 import { Request, Response } from 'express';
 import { Profile as GoogleProfile } from 'passport-google-oauth20';
 import { Profile as GithubProfile } from 'passport-github2';
@@ -81,14 +82,21 @@ export class AuthController {
     @Query('token_delivery') tokenDelivery?: string,
   ) {
     this.assertTrustedBrowserRequest(request);
-    const result = await this.authService.login(
-      dto,
-      this.getSessionContext(request),
-    );
-
-    // A two-factor challenge carries no tokens and must reach the client.
-    if (!('access_token' in result)) return result;
-    return this.deliverTokens(result, response, tokenDelivery);
+    try {
+      const result = await this.authService.login(
+        dto,
+        this.getSessionContext(request),
+      );
+      // A two-factor challenge carries no tokens and must reach the client.
+      if (!('access_token' in result)) return result;
+      return this.deliverTokens(result, response, tokenDelivery);
+    } catch (err) {
+      // Record the failure so the rate-limit guard can track it (#1747).
+      const recordFailure = (request as unknown as Record<string, unknown>)
+        ?._recordLoginFailure as (() => void) | undefined;
+      recordFailure?.();
+      throw err;
+    }
   }
 
   @Post('refresh')
@@ -220,6 +228,7 @@ export class AuthController {
   }
 
   @Post('2fa/challenge')
+  @Throttle({ default: { limit: 5, ttl: 15 * 60 * 1000 } })
   async challengeTwoFactor(
     @Body() dto: TwoFactorChallengeDto,
     @Req() request: Request,
@@ -261,7 +270,7 @@ export class AuthController {
     @Res() res: Response,
   ) {
     const profile = req.user;
-    const email = profile?.emails?.find((entry) => entry.verified)?.value;
+    const email = profile?.emails?.find((entry) => (entry as { value: string; verified?: boolean }).verified)?.value;
     if (!email) {
       throw new BadRequestException(
         'Google account has no verified email address',
@@ -296,7 +305,7 @@ export class AuthController {
     @Res() res: Response,
   ) {
     const profile = req.user;
-    const email = profile?.emails?.find((entry) => entry.verified)?.value;
+    const email = profile?.emails?.find((entry) => (entry as { value: string; verified?: boolean }).verified)?.value;
     if (!email) {
       throw new BadRequestException(
         'GitHub account has no verified email address',
@@ -402,18 +411,21 @@ export class AuthController {
   }
 
   @Post('resend-verification')
+  @Throttle({ default: { limit: 5, ttl: 15 * 60 * 1000 } })
   async resendVerification(@Body() body: { email: string }) {
     await this.authService.resendVerification(body.email);
     return { message: 'Verification email sent' };
   }
 
   @Post('forgot-password')
+  @Throttle({ default: { limit: 5, ttl: 15 * 60 * 1000 } })
   async forgotPassword(@Body() body: { email: string }) {
     await this.authService.forgotPassword(body.email);
     return { message: 'If the email exists, a reset link has been sent' };
   }
 
   @Post('reset-password')
+  @Throttle({ default: { limit: 5, ttl: 15 * 60 * 1000 } })
   async resetPassword(@Body() body: { token: string; password: string }) {
     await this.authService.resetPassword(body.token, body.password);
     return { message: 'Password reset successfully' };

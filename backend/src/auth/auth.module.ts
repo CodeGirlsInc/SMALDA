@@ -9,6 +9,7 @@ import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { TokenRevocationService } from './token-revocation.service';
 import { TwoFactorService } from './two-factor.service';
+import { TotpReplayService } from './totp-replay.util';
 import { RefreshSession } from './entities/refresh-session.entity';
 import { UsersModule } from '../users/users.module';
 import { ActivityTrackerModule } from '../activity-tracker/activity-tracker.module';
@@ -39,6 +40,7 @@ import { oauthStrategyProviders } from './oauth-strategy.providers';
     AuthService,
     TokenRevocationService,
     TwoFactorService,
+    TotpReplayService,
     JwtStrategy,
     ...oauthStrategyProviders,
   ],

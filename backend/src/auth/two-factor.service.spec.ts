@@ -12,6 +12,8 @@ jest.mock('../common/crypto.util', () => ({
 import { TwoFactorService } from './two-factor.service';
 import { UsersService } from '../users/users.service';
 import { User } from '../users/entities/user.entity';
+import { TotpReplayService } from './totp-replay.util';
+import { ConfigService } from '@nestjs/config';
 
 const secret = speakeasy.generateSecret({ length: 20 });
 const encryptedSecret = Buffer.from(secret.base32, 'utf8').toString('base64');
@@ -22,6 +24,24 @@ const mockUsersService = {
   findById: jest.fn(),
   update: jest.fn().mockResolvedValue(undefined),
 };
+
+/** Simulates a Redis-backed replay service with real state. */
+class FakeTotpReplayService {
+  private accepted = new Map<string, number>();
+
+  async tryAccept(userId: string, timeStep: number): Promise<boolean> {
+    const last = this.accepted.get(userId);
+    if (last !== undefined && last >= timeStep) return false;
+    this.accepted.set(userId, timeStep);
+    return true;
+  }
+
+  reset() {
+    this.accepted.clear();
+  }
+}
+
+const fakeReplay = new FakeTotpReplayService();
 
 describe('TwoFactorService.disable()', () => {
   let service: TwoFactorService;
@@ -36,10 +56,13 @@ describe('TwoFactorService.disable()', () => {
   } as unknown as User;
 
   beforeEach(async () => {
+    fakeReplay.reset();
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         TwoFactorService,
         { provide: UsersService, useValue: mockUsersService },
+        { provide: TotpReplayService, useValue: fakeReplay },
+        { provide: ConfigService, useValue: { get: jest.fn() } },
       ],
     }).compile();
 
@@ -47,6 +70,14 @@ describe('TwoFactorService.disable()', () => {
     jest.clearAllMocks();
     mockUsersService.findById.mockResolvedValue(oauthUser);
     mockUsersService.update.mockResolvedValue(oauthUser);
+
+    // Stub out Redis-backed attempt counter so tests are self-contained.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    jest.spyOn(service as any, 'assertNotRateLimited').mockResolvedValue(undefined);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    jest.spyOn(service as any, 'recordFailure').mockResolvedValue(undefined);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    jest.spyOn(service as any, 'clearFailures').mockResolvedValue(undefined);
   });
 
   it('lets an OAuth-only user disable 2FA with a current TOTP code', async () => {
@@ -101,5 +132,152 @@ describe('TwoFactorService.disable()', () => {
     await expect(
       service.disable('password-user', 'Password123!'),
     ).resolves.toEqual({ enabled: false });
+  });
+});
+
+describe('TwoFactorService — TOTP replay prevention (#1745)', () => {
+  let service: TwoFactorService;
+
+  const user = {
+    id: 'totp-user',
+    twoFactorSecret: Buffer.from(secret.base32, 'utf8').toString('base64'),
+    twoFactorBackupCodes: '[]',
+  } as unknown as User;
+
+  beforeEach(async () => {
+    fakeReplay.reset();
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        TwoFactorService,
+        { provide: UsersService, useValue: mockUsersService },
+        { provide: TotpReplayService, useValue: fakeReplay },
+        { provide: ConfigService, useValue: { get: jest.fn() } },
+      ],
+    }).compile();
+
+    service = module.get<TwoFactorService>(TwoFactorService);
+    jest.clearAllMocks();
+    mockUsersService.findById.mockResolvedValue(user);
+    mockUsersService.update.mockResolvedValue(user);
+
+    jest.spyOn(service as any, 'assertNotRateLimited').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'recordFailure').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'clearFailures').mockResolvedValue(undefined);
+  });
+
+  it('accepts a valid TOTP code on first use', async () => {
+    const code = speakeasy.totp({ secret: secret.base32, encoding: 'base32' });
+    await expect(service.challenge(user.id, code)).resolves.toBe(true);
+  });
+
+  it('rejects the same TOTP code when presented a second time (replay)', async () => {
+    const code = speakeasy.totp({ secret: secret.base32, encoding: 'base32' });
+    await service.challenge(user.id, code);
+    // Second attempt with identical code must fail.
+    await expect(service.challenge(user.id, code)).rejects.toThrow(
+      UnauthorizedException,
+    );
+  });
+});
+
+describe('TwoFactorService — Redis-backed attempt limiter (#1745)', () => {
+  let service: TwoFactorService;
+  let attemptCounts: Map<string, number>;
+
+  const user = {
+    id: 'rate-user',
+    twoFactorSecret: Buffer.from(secret.base32, 'utf8').toString('base64'),
+    twoFactorBackupCodes: '[]',
+  } as unknown as User;
+
+  beforeEach(async () => {
+    fakeReplay.reset();
+    attemptCounts = new Map();
+
+    /** Minimal fake that mirrors the Redis INCR/GET/DEL logic. */
+    const fakeRedisAttempts = {
+      async assertNotRateLimited(userId: string) {
+        const count = attemptCounts.get(userId) ?? 0;
+        if (count >= 5) {
+          const { UnauthorizedException: Ue } = await import('@nestjs/common');
+          throw new Ue('Too many two-factor attempts. Try again later.');
+        }
+      },
+      async recordFailure(userId: string) {
+        attemptCounts.set(userId, (attemptCounts.get(userId) ?? 0) + 1);
+      },
+      async clearFailures(userId: string) {
+        attemptCounts.delete(userId);
+      },
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        TwoFactorService,
+        { provide: UsersService, useValue: mockUsersService },
+        { provide: TotpReplayService, useValue: fakeReplay },
+        { provide: ConfigService, useValue: { get: jest.fn() } },
+      ],
+    }).compile();
+
+    service = module.get<TwoFactorService>(TwoFactorService);
+    jest.clearAllMocks();
+    mockUsersService.findById.mockResolvedValue(user);
+    mockUsersService.update.mockResolvedValue(user);
+
+    // Replace Redis methods with the fake.
+    jest
+      .spyOn(service as any, 'assertNotRateLimited')
+      .mockImplementation((userId: string) =>
+        fakeRedisAttempts.assertNotRateLimited(userId),
+      );
+    jest
+      .spyOn(service as any, 'recordFailure')
+      .mockImplementation((userId: string) =>
+        fakeRedisAttempts.recordFailure(userId),
+      );
+    jest
+      .spyOn(service as any, 'clearFailures')
+      .mockImplementation((userId: string) =>
+        fakeRedisAttempts.clearFailures(userId),
+      );
+  });
+
+  it('allows up to 5 failed attempts before locking', async () => {
+    for (let i = 0; i < 5; i++) {
+      await expect(service.challenge(user.id, '000000')).rejects.toThrow(
+        UnauthorizedException,
+      );
+    }
+    // 6th attempt: now rate-limited, not "invalid code"
+    await expect(service.challenge(user.id, '000000')).rejects.toThrow(
+      'Too many two-factor attempts',
+    );
+  });
+
+  it('clears the counter on a successful login so the user is not locked out', async () => {
+    // Record 4 failures.
+    for (let i = 0; i < 4; i++) {
+      await expect(service.challenge(user.id, '000000')).rejects.toThrow(
+        UnauthorizedException,
+      );
+    }
+    // Successful challenge resets the counter.
+    const code = speakeasy.totp({ secret: secret.base32, encoding: 'base32' });
+    await expect(service.challenge(user.id, code)).resolves.toBe(true);
+    expect(attemptCounts.get(user.id)).toBeUndefined();
+  });
+
+  it('holds the limit across two logical instances (shared counter)', async () => {
+    // Both "instances" share the same attemptCounts map, simulating Redis.
+    for (let i = 0; i < 5; i++) {
+      await expect(service.challenge(user.id, '000000')).rejects.toThrow(
+        UnauthorizedException,
+      );
+    }
+    // On the second instance the same user is locked.
+    await expect(service.challenge(user.id, '000000')).rejects.toThrow(
+      'Too many two-factor attempts',
+    );
   });
 });

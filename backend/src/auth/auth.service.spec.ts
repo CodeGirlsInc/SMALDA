@@ -354,3 +354,181 @@ describe('AuthService', () => {
     });
   });
 });
+
+// ---------------------------------------------------------------------------
+// refreshToken() — atomic rotation and token-family revocation (#1746)
+// ---------------------------------------------------------------------------
+describe('AuthService — refreshToken() concurrency and replay (#1746)', () => {
+  let service: AuthService;
+
+  /**
+   * Tracks sessions by id.  The `affected` field returned by the query builder
+   * update mirrors TypeORM's UpdateResult.
+   */
+  let sessions: Map<string, { userId: string; revokedAt: Date | null }>;
+
+  const mockJwtServiceLocal = {
+    signAsync: jest.fn().mockResolvedValue('new-token'),
+    verifyAsync: jest.fn(),
+  };
+  const revokedJtisLocal = new Set<string>();
+  const mockRevocationLocal = {
+    revoke: jest.fn(async (jti: string) => { revokedJtisLocal.add(jti); }),
+    revokeUser: jest.fn(),
+    isUserRevoked: jest.fn().mockResolvedValue(false),
+    isRevoked: jest.fn(async (jti?: string) => !!jti && revokedJtisLocal.has(jti)),
+  };
+
+  /**
+   * Builds a fake repository whose `createQueryBuilder` supports the atomic
+   * UPDATE … WHERE revoked_at IS NULL pattern.
+   */
+  function buildFakeSessionsRepo() {
+    sessions = new Map([
+      ['session-active', { userId: 'user-1', revokedAt: null }],
+    ]);
+
+    return {
+      save: jest.fn(async (s: object) => ({ id: 'session-new', ...s })),
+      create: jest.fn((s: object) => s),
+      update: jest.fn(async (_where: object, _set: object) => {
+        // Used by revokeAllUserSessions.
+        for (const [, v] of sessions) {
+          if (!v.revokedAt) v.revokedAt = new Date();
+        }
+      }),
+      findOne: jest.fn(async () => sessions.get('session-active') ?? null),
+      find: jest.fn(),
+      createQueryBuilder: jest.fn(() => ({
+        update: jest.fn().mockReturnThis(),
+        set: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        execute: jest.fn(async () => {
+          const session = sessions.get('session-active');
+          if (!session || session.revokedAt) {
+            return { affected: 0 };
+          }
+          session.revokedAt = new Date();
+          return { affected: 1 };
+        }),
+      })),
+    };
+  }
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    revokedJtisLocal.clear();
+
+    const fakeRepo = buildFakeSessionsRepo();
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        AuthService,
+        { provide: UsersService, useValue: { findByEmail: jest.fn(), create: jest.fn(), findById: jest.fn().mockResolvedValue({ id: 'user-1', email: 'test@example.com', role: 'user' }) } },
+        { provide: JwtService, useValue: mockJwtServiceLocal },
+        { provide: getRepositoryToken(RefreshSession), useValue: fakeRepo },
+        { provide: TwoFactorService, useValue: { challenge: jest.fn() } },
+        { provide: TokenRevocationService, useValue: mockRevocationLocal },
+        { provide: ActivityTrackerService, useValue: { record: jest.fn() } },
+        { provide: MailService, useValue: { sendVerificationEmail: jest.fn(), sendPasswordReset: jest.fn() } },
+        {
+          provide: ConfigService,
+          useValue: {
+            get: jest.fn((key: string) => {
+              if (key === 'JWT_SECRET') return 'test-secret';
+              if (key === 'JWT_REFRESH_SECRET') return 'refresh-secret';
+              if (key === 'JWT_EXPIRATION') return '1h';
+              return undefined;
+            }),
+          },
+        },
+      ],
+    }).compile();
+
+    service = module.get<AuthService>(AuthService);
+  });
+
+  it('allows exactly one of two concurrent refreshes to succeed (#1746)', async () => {
+    const payload = {
+      sub: 'user-1',
+      email: 'test@example.com',
+      role: 'user',
+      typ: 'refresh',
+      sid: 'session-active',
+      jti: 'jti-refresh-1',
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    };
+    mockJwtServiceLocal.verifyAsync.mockResolvedValue(payload);
+
+    // Fire both refreshes concurrently with the same token.
+    const [r1, r2] = await Promise.allSettled([
+      service.refreshToken({ refreshToken: 'token' }),
+      service.refreshToken({ refreshToken: 'token' }),
+    ]);
+
+    const successes = [r1, r2].filter((r) => r.status === 'fulfilled');
+    const failures = [r1, r2].filter((r) => r.status === 'rejected');
+
+    expect(successes).toHaveLength(1);
+    expect(failures).toHaveLength(1);
+    expect((failures[0] as PromiseRejectedResult).reason).toBeInstanceOf(
+      UnauthorizedException,
+    );
+  });
+
+  it('revokes all user sessions when a revoked refresh token is replayed (#1746)', async () => {
+    const payload = {
+      sub: 'user-1',
+      email: 'test@example.com',
+      role: 'user',
+      typ: 'refresh',
+      sid: 'session-active',
+      jti: 'jti-refresh-replay',
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    };
+    mockJwtServiceLocal.verifyAsync.mockResolvedValue(payload);
+
+    // First refresh succeeds and revokes the session.
+    await service.refreshToken({ refreshToken: 'token' });
+
+    // Replay well after the rotation → all sessions should be revoked.
+    sessions.get('session-active')!.revokedAt = new Date(Date.now() - 60_000);
+    await expect(
+      service.refreshToken({ refreshToken: 'token' }),
+    ).rejects.toThrow(UnauthorizedException);
+
+    // revokeAllUserSessions (via repo.update) should have been called.
+    const repo = module_sessions_repo_hack(service);
+    expect(repo.update).toHaveBeenCalledWith(
+      { userId: 'user-1' },
+      { revokedAt: expect.any(Date) },
+    );
+  });
+
+  it('only rejects a token reused right after rotation, e.g. by a second tab', async () => {
+    mockJwtServiceLocal.verifyAsync.mockResolvedValue({
+      sub: 'user-1',
+      typ: 'refresh',
+      sid: 'session-active',
+      jti: 'jti-refresh-tab',
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    });
+
+    await service.refreshToken({ refreshToken: 'token' });
+    await expect(
+      service.refreshToken({ refreshToken: 'token' }),
+    ).rejects.toThrow(UnauthorizedException);
+
+    expect(module_sessions_repo_hack(service).update).not.toHaveBeenCalledWith(
+      { userId: 'user-1' },
+      expect.anything(),
+    );
+    expect(mockRevocationLocal.revokeUser).not.toHaveBeenCalled();
+  });
+});
+
+/** Extracts the private sessions repository from an AuthService for assertion. */
+function module_sessions_repo_hack(svc: AuthService) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (svc as any).sessionsRepository;
+}
