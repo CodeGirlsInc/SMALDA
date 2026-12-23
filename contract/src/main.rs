@@ -51,7 +51,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Startup configuration summary (redacting secrets)
     info!(
-        "Configuration: port={}, stellar_horizon_url={}, redis_url={}, rate_limit_per_second={}, rate_limit_burst={}, submit_rate_limit_per_second={}, submit_rate_limit_burst={}, stellar_max_retries={}, stellar_base_fee={}, log_level={}, webhook_urls={:?}, stellar_secret_key=[REDACTED], webhook_secret=[REDACTED], cache_verification_ttl={}, shutdown_timeout_secs={}, read_only={}",
+        "Configuration: port={}, stellar_horizon_url={}, redis_url={}, rate_limit_per_second={}, rate_limit_burst={}, submit_rate_limit_per_second={}, submit_rate_limit_burst={}, stellar_max_retries={}, horizon_retry_initial_backoff_ms={}, horizon_retry_max_backoff_ms={}, horizon_retry_jitter={}, horizon_cb_failure_threshold={}, horizon_cb_cooldown_secs={}, stellar_base_fee={}, log_level={}, webhook_urls={:?}, stellar_secret_key=[REDACTED], webhook_secret=[REDACTED], cache_verification_ttl={}, shutdown_timeout_secs={}, read_only={}",
         config.port,
         config.stellar_horizon_url,
         redact_url(&config.redis_url),
@@ -60,6 +60,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         config.submit_rate_limit_per_second,
         config.submit_rate_limit_burst,
         config.stellar_max_retries,
+        config.horizon_retry_initial_backoff_ms,
+        config.horizon_retry_max_backoff_ms,
+        config.horizon_retry_jitter,
+        config.horizon_cb_failure_threshold,
+        config.horizon_cb_cooldown_secs,
         config.stellar_base_fee,
         config.log_level,
         config.webhook_urls.iter().map(|u| redact_url(u)).collect::<Vec<_>>(),
@@ -72,9 +77,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let stellar_url = config.stellar_horizon_url.clone();
     let redis_url = config.redis_url.clone();
     let stellar = Arc::new(
-        StellarClient::new(&stellar_url)
-            .with_base_fee(config.stellar_base_fee)
-            .with_max_retries(config.stellar_max_retries),
+        StellarClient::with_policy(
+            &stellar_url,
+            config.horizon_retry_policy(),
+            config.horizon_circuit_breaker(),
+        )
+        .with_base_fee(config.stellar_base_fee),
     );
     let cache = Arc::new(CacheBackend::Redis(RedisCache::new(&redis_url).await?));
     let metrics = Arc::new(MetricsRegistry::new());
