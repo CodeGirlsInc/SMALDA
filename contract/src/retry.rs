@@ -178,6 +178,14 @@ impl CircuitBreaker {
         Self::new(5, Duration::from_secs(30))
     }
 
+    pub fn failure_threshold(&self) -> u32 {
+        self.failure_threshold
+    }
+
+    pub fn cooldown(&self) -> Duration {
+        self.cooldown
+    }
+
     pub fn state(&self) -> CircuitState {
         CircuitState::from_u8(self.state.load(Ordering::Acquire))
     }

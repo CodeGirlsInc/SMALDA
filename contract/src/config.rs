@@ -1,9 +1,12 @@
 use std::env;
+use std::sync::Arc;
+use std::time::Duration;
 
 use thiserror::Error;
 use url::Url;
 
 use crate::module::network::{network_from_env, validate_horizon_url};
+use crate::retry::{CircuitBreaker, RetryPolicy};
 use crate::stellar::MIN_BASE_FEE;
 
 /// Deployment environment. Controls log output format: JSON in production,
@@ -36,6 +39,11 @@ pub struct AppConfig {
     pub submit_rate_limit_per_second: u32,
     pub submit_rate_limit_burst: u32,
     pub stellar_max_retries: u32,
+    pub horizon_retry_initial_backoff_ms: u64,
+    pub horizon_retry_max_backoff_ms: u64,
+    pub horizon_retry_jitter: f64,
+    pub horizon_cb_failure_threshold: u32,
+    pub horizon_cb_cooldown_secs: u64,
     /// Per-operation fee in stroops attached to submitted transactions.
     ///
     /// The network base fee is not a constant, so a transaction pinned at the
@@ -255,6 +263,41 @@ impl AppConfig {
             &mut errors,
             &placeholders,
         );
+        let horizon_retry_initial_backoff_ms_raw = get_env_or_default(
+            "HORIZON_RETRY_INITIAL_BACKOFF_MS",
+            "200",
+            is_production,
+            &mut errors,
+            &placeholders,
+        );
+        let horizon_retry_max_backoff_ms_raw = get_env_or_default(
+            "HORIZON_RETRY_MAX_BACKOFF_MS",
+            "5000",
+            is_production,
+            &mut errors,
+            &placeholders,
+        );
+        let horizon_retry_jitter_raw = get_env_or_default(
+            "HORIZON_RETRY_JITTER",
+            "0.25",
+            is_production,
+            &mut errors,
+            &placeholders,
+        );
+        let horizon_cb_failure_threshold_raw = get_env_or_default(
+            "HORIZON_CB_FAILURE_THRESHOLD",
+            "5",
+            is_production,
+            &mut errors,
+            &placeholders,
+        );
+        let horizon_cb_cooldown_secs_raw = get_env_or_default(
+            "HORIZON_CB_COOLDOWN_SECS",
+            "30",
+            is_production,
+            &mut errors,
+            &placeholders,
+        );
         let stellar_base_fee_raw = get_env_or_default(
             "STELLAR_BASE_FEE",
             &MIN_BASE_FEE.to_string(),
@@ -383,6 +426,89 @@ impl AppConfig {
             }
         };
 
+        let horizon_retry_initial_backoff_ms: u64 = match horizon_retry_initial_backoff_ms_raw
+            .parse()
+        {
+            Ok(v) if v > 0 => v,
+            Ok(_) => {
+                errors.push("HORIZON_RETRY_INITIAL_BACKOFF_MS must be greater than 0".to_string());
+                200
+            }
+            Err(_) => {
+                errors.push(format!(
+                    "HORIZON_RETRY_INITIAL_BACKOFF_MS must be a valid u64, got '{}'",
+                    horizon_retry_initial_backoff_ms_raw
+                ));
+                200
+            }
+        };
+
+        let horizon_retry_max_backoff_ms: u64 = match horizon_retry_max_backoff_ms_raw.parse() {
+            Ok(v) if v == 0 => {
+                errors.push("HORIZON_RETRY_MAX_BACKOFF_MS must be greater than 0".to_string());
+                5000
+            }
+            Ok(v) if v < horizon_retry_initial_backoff_ms => {
+                errors.push(
+                    "HORIZON_RETRY_MAX_BACKOFF_MS must be greater than or equal to HORIZON_RETRY_INITIAL_BACKOFF_MS".to_string(),
+                );
+                horizon_retry_initial_backoff_ms
+            }
+            Ok(v) => v,
+            Err(_) => {
+                errors.push(format!(
+                    "HORIZON_RETRY_MAX_BACKOFF_MS must be a valid u64, got '{}'",
+                    horizon_retry_max_backoff_ms_raw
+                ));
+                5000
+            }
+        };
+
+        let horizon_retry_jitter: f64 = match horizon_retry_jitter_raw.parse::<f64>() {
+            Ok(v) if v.is_finite() && (0.0..=1.0).contains(&v) => v,
+            Ok(_) => {
+                errors.push("HORIZON_RETRY_JITTER must be between 0.0 and 1.0".to_string());
+                0.25
+            }
+            Err(_) => {
+                errors.push(format!(
+                    "HORIZON_RETRY_JITTER must be a valid f64, got '{}'",
+                    horizon_retry_jitter_raw
+                ));
+                0.25
+            }
+        };
+
+        let horizon_cb_failure_threshold: u32 = match horizon_cb_failure_threshold_raw.parse() {
+            Ok(v) if v > 0 => v,
+            Ok(_) => {
+                errors.push("HORIZON_CB_FAILURE_THRESHOLD must be greater than 0".to_string());
+                5
+            }
+            Err(_) => {
+                errors.push(format!(
+                    "HORIZON_CB_FAILURE_THRESHOLD must be a valid u32, got '{}'",
+                    horizon_cb_failure_threshold_raw
+                ));
+                5
+            }
+        };
+
+        let horizon_cb_cooldown_secs: u64 = match horizon_cb_cooldown_secs_raw.parse() {
+            Ok(v) if v > 0 => v,
+            Ok(_) => {
+                errors.push("HORIZON_CB_COOLDOWN_SECS must be greater than 0".to_string());
+                30
+            }
+            Err(_) => {
+                errors.push(format!(
+                    "HORIZON_CB_COOLDOWN_SECS must be a valid u64, got '{}'",
+                    horizon_cb_cooldown_secs_raw
+                ));
+                30
+            }
+        };
+
         let stellar_base_fee: u32 = match stellar_base_fee_raw.parse() {
             // Zero is rejected at config time rather than being clamped later:
             // every Stellar network refuses a zero fee, so a typo here should
@@ -451,6 +577,11 @@ impl AppConfig {
             submit_rate_limit_per_second,
             submit_rate_limit_burst,
             stellar_max_retries,
+            horizon_retry_initial_backoff_ms,
+            horizon_retry_max_backoff_ms,
+            horizon_retry_jitter,
+            horizon_cb_failure_threshold,
+            horizon_cb_cooldown_secs,
             stellar_base_fee,
             log_level,
             environment,
@@ -462,6 +593,25 @@ impl AppConfig {
             cache_verification_ttl,
             shutdown_timeout_secs,
         })
+    }
+
+    /// Build the Horizon [`RetryPolicy`] from the configured retry settings.
+    pub fn horizon_retry_policy(&self) -> RetryPolicy {
+        RetryPolicy {
+            max_attempts: self.stellar_max_retries.saturating_add(1),
+            initial_backoff: Duration::from_millis(self.horizon_retry_initial_backoff_ms),
+            max_backoff: Duration::from_millis(self.horizon_retry_max_backoff_ms),
+            multiplier: 2.0,
+            jitter: self.horizon_retry_jitter,
+        }
+    }
+
+    /// Build the Horizon [`CircuitBreaker`] from the configured threshold and cooldown.
+    pub fn horizon_circuit_breaker(&self) -> Arc<CircuitBreaker> {
+        CircuitBreaker::new(
+            self.horizon_cb_failure_threshold,
+            Duration::from_secs(self.horizon_cb_cooldown_secs),
+        )
     }
 }
 
@@ -486,6 +636,11 @@ mod tests {
             "SUBMIT_RATE_LIMIT_PER_SECOND",
             "SUBMIT_RATE_LIMIT_BURST",
             "STELLAR_MAX_RETRIES",
+            "HORIZON_RETRY_INITIAL_BACKOFF_MS",
+            "HORIZON_RETRY_MAX_BACKOFF_MS",
+            "HORIZON_RETRY_JITTER",
+            "HORIZON_CB_FAILURE_THRESHOLD",
+            "HORIZON_CB_COOLDOWN_SECS",
             "STELLAR_BASE_FEE",
             "LOG_LEVEL",
             "APP_ENV",
@@ -521,6 +676,11 @@ mod tests {
         assert_eq!(cfg.rate_limit_per_second, 10);
         assert_eq!(cfg.submit_rate_limit_per_second, 1);
         assert_eq!(cfg.submit_rate_limit_burst, 2);
+        assert_eq!(cfg.horizon_retry_initial_backoff_ms, 200);
+        assert_eq!(cfg.horizon_retry_max_backoff_ms, 5000);
+        assert!((cfg.horizon_retry_jitter - 0.25).abs() < f64::EPSILON);
+        assert_eq!(cfg.horizon_cb_failure_threshold, 5);
+        assert_eq!(cfg.horizon_cb_cooldown_secs, 30);
         assert_eq!(cfg.cache_verification_ttl, 3600);
         assert_eq!(cfg.shutdown_timeout_secs, 30);
     }
@@ -579,5 +739,144 @@ mod tests {
         assert_eq!(cfg.redis_url, "redis://redis:6379");
         assert_eq!(cfg.rate_limit_per_second, 100);
         assert_eq!(cfg.webhook_urls.len(), 2);
+    }
+
+    #[test]
+    fn from_env_rejects_invalid_horizon_retry_and_cb_values() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        clear_env();
+        env::set_var(
+            "STELLAR_SECRET_KEY",
+            "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        );
+        env::set_var("HORIZON_RETRY_INITIAL_BACKOFF_MS", "0");
+        env::set_var("HORIZON_RETRY_MAX_BACKOFF_MS", "0");
+        env::set_var("HORIZON_RETRY_JITTER", "1.5");
+        env::set_var("HORIZON_CB_FAILURE_THRESHOLD", "0");
+        env::set_var("HORIZON_CB_COOLDOWN_SECS", "0");
+
+        let msg = AppConfig::from_env()
+            .expect_err("invalid horizon retry/cb settings should fail")
+            .to_string();
+        assert!(msg.contains("HORIZON_RETRY_INITIAL_BACKOFF_MS"));
+        assert!(msg.contains("HORIZON_RETRY_MAX_BACKOFF_MS"));
+        assert!(msg.contains("HORIZON_RETRY_JITTER"));
+        assert!(msg.contains("HORIZON_CB_FAILURE_THRESHOLD"));
+        assert!(msg.contains("HORIZON_CB_COOLDOWN_SECS"));
+
+        clear_env();
+        env::set_var(
+            "STELLAR_SECRET_KEY",
+            "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        );
+        env::set_var("HORIZON_RETRY_INITIAL_BACKOFF_MS", "1000");
+        env::set_var("HORIZON_RETRY_MAX_BACKOFF_MS", "500");
+        let msg = AppConfig::from_env()
+            .expect_err("max_backoff < initial_backoff should fail")
+            .to_string();
+        assert!(msg.contains("HORIZON_RETRY_MAX_BACKOFF_MS must be greater than or equal"));
+    }
+
+    #[test]
+    fn horizon_retry_initial_backoff_ms_changes_backoff_behaviour() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        clear_env();
+        env::set_var(
+            "STELLAR_SECRET_KEY",
+            "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        );
+        env::set_var("HORIZON_RETRY_JITTER", "0");
+        env::set_var("HORIZON_RETRY_INITIAL_BACKOFF_MS", "450");
+
+        let policy = AppConfig::from_env().unwrap().horizon_retry_policy();
+        assert_eq!(policy.initial_backoff, Duration::from_millis(450));
+        assert_eq!(policy.backoff_for(0), Duration::from_millis(450));
+        assert_eq!(policy.backoff_for(1), Duration::from_millis(900));
+    }
+
+    #[test]
+    fn horizon_retry_max_backoff_ms_caps_backoff_behaviour() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        clear_env();
+        env::set_var(
+            "STELLAR_SECRET_KEY",
+            "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        );
+        env::set_var("HORIZON_RETRY_JITTER", "0");
+        env::set_var("HORIZON_RETRY_INITIAL_BACKOFF_MS", "200");
+        env::set_var("HORIZON_RETRY_MAX_BACKOFF_MS", "350");
+
+        let policy = AppConfig::from_env().unwrap().horizon_retry_policy();
+        assert_eq!(policy.max_backoff, Duration::from_millis(350));
+        assert_eq!(policy.backoff_for(0), Duration::from_millis(200));
+        assert_eq!(policy.backoff_for(1), Duration::from_millis(350));
+    }
+
+    #[test]
+    fn horizon_retry_jitter_changes_backoff_spread() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        clear_env();
+        env::set_var(
+            "STELLAR_SECRET_KEY",
+            "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        );
+        env::set_var("HORIZON_RETRY_INITIAL_BACKOFF_MS", "1000");
+        env::set_var("HORIZON_RETRY_MAX_BACKOFF_MS", "5000");
+        env::set_var("HORIZON_RETRY_JITTER", "0.0");
+
+        let zero_jitter = AppConfig::from_env().unwrap().horizon_retry_policy();
+        for _ in 0..10 {
+            assert_eq!(zero_jitter.backoff_for(0), Duration::from_millis(1000));
+        }
+
+        env::set_var("HORIZON_RETRY_JITTER", "0.5");
+        let with_jitter = AppConfig::from_env().unwrap().horizon_retry_policy();
+        assert!((with_jitter.jitter - 0.5).abs() < f64::EPSILON);
+        let saw_non_exact = (0..32).any(|_| {
+            let d = with_jitter.backoff_for(0);
+            assert!(d >= Duration::from_millis(500) && d <= Duration::from_millis(1500));
+            d != Duration::from_millis(1000)
+        });
+        assert!(saw_non_exact, "expected jitter=0.5 to vary backoff");
+    }
+
+    #[test]
+    fn horizon_cb_failure_threshold_changes_when_breaker_opens() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        clear_env();
+        env::set_var(
+            "STELLAR_SECRET_KEY",
+            "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        );
+        env::set_var("HORIZON_CB_FAILURE_THRESHOLD", "2");
+
+        let cb = AppConfig::from_env().unwrap().horizon_circuit_breaker();
+        assert_eq!(cb.failure_threshold(), 2);
+        assert!(cb.is_closed());
+        assert!(!cb.on_failure());
+        assert!(cb.is_closed());
+        assert!(cb.on_failure());
+        assert!(cb.is_open());
+    }
+
+    #[test]
+    fn horizon_cb_cooldown_secs_changes_circuit_breaker_cooldown() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        clear_env();
+        env::set_var(
+            "STELLAR_SECRET_KEY",
+            "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        );
+        env::set_var("HORIZON_CB_COOLDOWN_SECS", "42");
+
+        let cb = AppConfig::from_env().unwrap().horizon_circuit_breaker();
+        assert_eq!(cb.cooldown(), Duration::from_secs(42));
+        cb.on_failure();
+        cb.on_failure();
+        cb.on_failure();
+        cb.on_failure();
+        cb.on_failure();
+        assert!(cb.is_open());
+        assert!(!cb.try_admit());
     }
 }
