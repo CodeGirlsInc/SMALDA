@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import messages from "@/messages/en.json";
 import PublicVerifyPage from "@/app/[locale]/verify/[hash]/page";
@@ -14,6 +14,16 @@ jest.mock("@/lib/api-client", () => ({
 }));
 
 const mockRequest = jest.mocked(request);
+let originalCryptoDescriptor: PropertyDescriptor | undefined;
+
+afterEach(() => {
+  if (originalCryptoDescriptor) {
+    Object.defineProperty(globalThis, "crypto", originalCryptoDescriptor);
+    originalCryptoDescriptor = undefined;
+  } else {
+    Reflect.deleteProperty(globalThis, "crypto");
+  }
+});
 
 function renderPage() {
   return render(
@@ -46,5 +56,37 @@ describe("PublicVerifyPage revoked state", () => {
     expect(
       screen.getByText("Document verification has been revoked"),
     ).toBeInTheDocument();
+  });
+
+  it("hashes a dropped file locally and verifies its SHA-256", async () => {
+    const digest = jest.fn().mockResolvedValue(new Uint8Array(32).buffer);
+    originalCryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+    Object.defineProperty(globalThis, "crypto", {
+      configurable: true,
+      value: { subtle: { digest } },
+    });
+    mockRequest.mockResolvedValue({ verified: false });
+
+    renderPage();
+    await waitFor(() => expect(mockRequest).toHaveBeenCalledTimes(1));
+    mockRequest.mockClear();
+
+    const file = new File(["deed contents"], "deed.pdf", {
+      type: "application/pdf",
+    });
+    Object.defineProperty(file, "arrayBuffer", {
+      value: jest.fn().mockResolvedValue(new ArrayBuffer(13)),
+    });
+    const dropZone = screen.getByText("Verify using a document file").parentElement;
+    fireEvent.drop(dropZone!, { dataTransfer: { files: [file] } });
+
+    await waitFor(() =>
+      expect(mockRequest).toHaveBeenCalledWith(
+        expect.stringContaining("0".repeat(64)),
+        { anonymous: true },
+      ),
+    );
+    expect(digest).toHaveBeenCalledWith("SHA-256", expect.any(ArrayBuffer));
+    expect(screen.getByText(`SHA-256: ${"0".repeat(64)}`)).toBeInTheDocument();
   });
 });
